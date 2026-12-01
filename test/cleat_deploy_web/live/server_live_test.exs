@@ -112,6 +112,51 @@ defmodule CleatDeployWeb.ServerLiveTest do
            )
   end
 
+  test "registers a termux server against an edge VM", %{conn: conn, scope: scope} do
+    edge =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "gestaobem-cx43",
+        provider: "hetzner",
+        region: "fsn1",
+        host_ip: "203.0.113.9"
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/servers/new")
+
+    view
+    |> element("#form-mode-register")
+    |> render_click()
+
+    assert has_element?(view, "#server-form")
+    assert has_element?(view, "#server_provider")
+
+    assert view
+           |> form("#server-form",
+             server: %{
+               name: "gestaobem-s9",
+               host_ip: "127.0.0.1",
+               provider: "termux",
+               ssh_user: "u0_a255",
+               region: "puppe",
+               ssh_port: "22022",
+               edge_server_id: "#{edge.id}"
+             }
+           )
+           |> render_submit()
+
+    assert_redirect(view, ~p"/servers")
+
+    [phone] =
+      scope
+      |> Servers.list_servers()
+      |> Enum.filter(&(&1.name == "gestaobem-s9"))
+
+    assert phone.provider == "termux"
+    assert phone.ssh_port == 22022
+    assert phone.edge_server_id == edge.id
+    assert phone.deploy_mode == "dedicated"
+  end
+
   test "check cloud marks gone Lightsail VMs missing and can remove them", %{
     conn: conn,
     scope: scope

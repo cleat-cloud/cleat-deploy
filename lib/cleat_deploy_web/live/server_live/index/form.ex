@@ -208,12 +208,22 @@ defmodule CleatDeployWeb.ServerLive.Index.Form do
               label="Provider"
               options={[
                 {"Hetzner Cloud", "hetzner"},
-                {"AWS Lightsail", "lightsail"}
+                {"AWS Lightsail", "lightsail"},
+                {"Termux", "termux"}
               ]}
             />
             <.input field={@form[:ssh_user]} type="text" label="SSH user" />
             <.input field={@form[:region]} type="text" label="Region / location" />
+            <.input field={@form[:ssh_port]} type="number" label="SSH port" />
             <.input
+              field={@form[:edge_server_id]}
+              type="select"
+              label="Edge server (Caddy / hop)"
+              prompt="Select the Ubuntu box that terminates TLS"
+              options={Enum.map(@edge_servers, &{&1.name, &1.id})}
+            />
+            <.input
+              :if={to_string(@form[:provider].value) != "termux"}
               field={@form[:aws_instance_name]}
               type="text"
               label="Instance name"
