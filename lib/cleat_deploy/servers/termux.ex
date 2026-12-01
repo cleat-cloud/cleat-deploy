@@ -84,6 +84,32 @@ defmodule CleatDeploy.Servers.Termux do
 
   def parse_live(_), do: {:error, :invalid_live}
 
+  def parse_services(stdout) when is_binary(stdout) do
+    with {:ok, map} <- decode_map(stdout) do
+      parse_services(map["services"])
+    else
+      _ -> []
+    end
+  end
+
+  def parse_services(list) when is_list(list) do
+    Enum.flat_map(list, &service_item/1)
+  end
+
+  def parse_services(_), do: []
+
+  defp service_item(%{"name" => name, "state" => state})
+       when is_binary(name) and is_binary(state) do
+    [%{name: name, state: state}]
+  end
+
+  defp service_item(%{name: name, state: state})
+       when is_binary(name) and is_binary(state) do
+    [%{name: name, state: state}]
+  end
+
+  defp service_item(_), do: []
+
   def diff_live(%{net: prev_net, at: prev_at}, %{cpu_pct: cpu, net: now_net, at: now_at}) do
     dt_s = max(now_at - prev_at, 1) / 1000
 
@@ -101,7 +127,7 @@ defmodule CleatDeploy.Servers.Termux do
       {:ok, stdout} ->
         with resources when is_map(resources) <- parse_resources(stdout),
              {:ok, live} <- parse_live(stdout) do
-          {:ok, %{resources: resources, live: live}}
+          {:ok, %{resources: resources, live: live, services: parse_services(stdout)}}
         else
           _ -> {:error, :invalid_live}
         end
