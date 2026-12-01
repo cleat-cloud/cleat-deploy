@@ -114,14 +114,25 @@ defmodule CleatDeploy.Servers do
 
   def sync_specs(%Scope{tenant: tenant} = scope, %Server{tenant_id: tenant_id} = server)
       when tenant_id == tenant.id do
-    with :ok <- authorize_write(scope), do: sync_specs(server)
+    sync_specs(scope, server, &CleatDeploy.Deploy.Ssh.run_on_server/2)
   end
 
   def sync_specs(%Scope{}, %Server{}), do: {:error, :unauthorized}
 
-  def sync_specs(%Server{} = server) do
-    Cloud.sync_specs(server)
+  def sync_specs(%Scope{tenant: tenant} = scope, %Server{tenant_id: tenant_id} = server, runner)
+      when tenant_id == tenant.id do
+    with :ok <- authorize_write(scope) do
+      if Server.termux?(server) do
+        CleatDeploy.Servers.Termux.sync_ficha(server, runner)
+      else
+        Cloud.sync_specs(server)
+      end
+    end
   end
+
+  def sync_specs(%Scope{}, %Server{}, _runner), do: {:error, :unauthorized}
+
+  def sync_specs(%Server{} = server), do: Cloud.sync_specs(server)
 
   def list_resize_options(%Scope{tenant: tenant}, %Server{tenant_id: tenant_id} = server)
       when tenant_id == tenant.id do

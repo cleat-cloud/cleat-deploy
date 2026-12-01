@@ -359,4 +359,89 @@ defmodule CleatDeploy.ServersTest do
       end
     end
   end
+
+  describe "sync_specs/2 termux" do
+    test "writes ficha attrs from the SSH runner", %{scope: scope} do
+      edge =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "cx43-ficha-edge",
+          provider: "hetzner",
+          region: "fsn1"
+        })
+
+      phone =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "s9-ficha",
+          provider: "termux",
+          host_ip: "127.0.0.1",
+          ssh_user: "u0_a255",
+          region: "puppe",
+          deploy_mode: "dedicated",
+          ssh_port: 22022,
+          edge_server_id: edge.id
+        })
+
+      json =
+        Jason.encode!(%{
+          "model" => "SM-G9650",
+          "android" => "10",
+          "hardware" => "qcom",
+          "cpu_count" => 8,
+          "knox_locked" => true,
+          "ram_mb" => 5724,
+          "disk_free_gb" => 102,
+          "battery_pct" => 100,
+          "battery_status" => "Charging",
+          "stay_on" => "7",
+          "sshd" => "run",
+          "services" => [%{"name" => "sshd", "state" => "run"}],
+          "wlan_ipv4" => "192.168.15.4"
+        })
+
+      runner = fn server, argv ->
+        assert server.id == phone.id
+        assert argv == ["bash", "-lc", "~/cleat/host-status.sh"]
+        {:ok, json}
+      end
+
+      assert {:ok, updated} = Servers.sync_specs(scope, phone, runner)
+      assert updated.bundle_name == "SM-G9650"
+      assert updated.cpu_count == 8
+      assert updated.ram_mb == 5724
+      assert updated.disk_gb == 102
+      assert updated.instance_status == "running"
+      assert updated.device_status["battery_pct"] == 100
+      assert updated.specs_synced_at
+    end
+
+    test "marks unreachable when SSH fails", %{scope: scope} do
+      edge =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "cx43-down-edge",
+          provider: "hetzner",
+          region: "fsn1"
+        })
+
+      phone =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "s9-down",
+          provider: "termux",
+          host_ip: "127.0.0.1",
+          ssh_user: "u0_a255",
+          region: "puppe",
+          deploy_mode: "dedicated",
+          ssh_port: 22022,
+          edge_server_id: edge.id,
+          bundle_name: "SM-G9650",
+          instance_status: "running"
+        })
+
+      runner = fn _server, _argv -> {:error, "Connection timed out"} end
+
+      assert {:error, :unreachable} = Servers.sync_specs(scope, phone, runner)
+      reloaded = Servers.get_server!(scope, phone.id)
+      assert reloaded.instance_status == "unreachable"
+      assert reloaded.bundle_name == "SM-G9650"
+    end
+  end
 end

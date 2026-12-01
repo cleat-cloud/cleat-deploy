@@ -43,6 +43,12 @@ defmodule CleatDeployWeb.ServerLive.Show do
       {:error, :missing_instance_name} ->
         {:noreply, put_flash(socket, :error, "Set the instance name to sync specs")}
 
+      {:error, :unreachable} ->
+        {:noreply, put_flash(socket, :error, "Could not reach the Termux hop")}
+
+      {:error, :invalid_ficha} ->
+        {:noreply, put_flash(socket, :error, "Termux host-status.sh returned invalid JSON")}
+
       {:error, _reason} ->
         {:noreply,
          put_flash(socket, :error, "Could not fetch instance specs from the cloud provider")}
