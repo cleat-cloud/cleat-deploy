@@ -47,7 +47,20 @@ defmodule CleatDeploy.Deploy.Ssh do
       try do
         host_ip = CleatDeploy.Deploy.Target.ssh_host_ip(app, server)
         target = "#{server.ssh_user}@#{host_ip}"
-        args = log_ssh_base(key_path, target) ++ [command(argv)]
+        args = Session.log_ssh_base(key_path, target, server) ++ [command(argv)]
+        cmd("ssh", args)
+      after
+        File.rm(key_path)
+      end
+    end
+  end
+
+  def run_on_server(server, argv) when is_list(argv) do
+    with :ok <- ensure_commands(["ssh"]),
+         {:ok, key_path} <- write_temp_key(server) do
+      try do
+        target = "#{server.ssh_user}@#{server.host_ip}"
+        args = Session.log_ssh_base(key_path, target, server) ++ [command(argv)]
         cmd("ssh", args)
       after
         File.rm(key_path)
@@ -158,7 +171,7 @@ defmodule CleatDeploy.Deploy.Ssh do
     runtime = CleatDeploy.Deploy.RuntimePackages.resolve(app, work_dir)
     target_note = target_log(server.host_ip, host_ip, app.host)
 
-    with {:ok, upload_out} <- scp(tarball, remote_tar, key_path, target),
+    with {:ok, upload_out} <- scp(tarball, remote_tar, key_path, target, server),
          {:ok, build_out} <-
            remote_build(remote_tar, key_path, target, server, app, config, sha, runtime, work_dir) do
       log =
@@ -178,8 +191,8 @@ defmodule CleatDeploy.Deploy.Ssh do
     end
   end
 
-  defp scp(local, remote, key_path, target) do
-    case cmd("scp", scp_base(key_path) ++ [local, "#{target}:#{remote}"]) do
+  defp scp(local, remote, key_path, target, server) do
+    case cmd("scp", Session.scp_base(key_path, server) ++ [local, "#{target}:#{remote}"]) do
       {:ok, output} -> {:ok, output}
       {:error, output} -> {:error, "scp failed:\n#{output}"}
     end
@@ -188,7 +201,7 @@ defmodule CleatDeploy.Deploy.Ssh do
   defp remote_build(remote_tar, key_path, target, server, app, config, sha, runtime, work_dir) do
     script = remote_build_script(server, app, config, sha, remote_tar, runtime, work_dir)
 
-    run_remote_script(script, key_path, target, "remote build", sha)
+    run_remote_script(script, key_path, target, server, "remote build", sha)
   end
 
   @doc """
@@ -210,10 +223,10 @@ defmodule CleatDeploy.Deploy.Ssh do
         remote_tar = "/tmp/cleat_drop_#{sha}_#{:erlang.unique_integer([:positive])}.tar.gz"
         target_note = target_log(server.host_ip, host_ip, app.host)
 
-        with {:ok, upload_out} <- scp(artifact, remote_tar, key_path, target) do
+        with {:ok, upload_out} <- scp(artifact, remote_tar, key_path, target, server) do
           script = Static.remote_drop_script(app, config, sha, remote_tar, manifest)
 
-          case run_remote_script(script, key_path, target, "remote publish", sha) do
+          case run_remote_script(script, key_path, target, server, "remote publish", sha) do
             {:ok, build_out} ->
               _ = File.rm(artifact)
 
@@ -248,8 +261,8 @@ defmodule CleatDeploy.Deploy.Ssh do
 
   defp ensure_artifact(_), do: {:error, "Drop artifact missing"}
 
-  defp run_remote_script(script, key_path, target, label, _sha) do
-    args = ssh_base(key_path, target) ++ ["bash", "-s"]
+  defp run_remote_script(script, key_path, target, server, label, _sha) do
+    args = Session.ssh_base(key_path, target, server) ++ ["bash", "-s"]
 
     case Session.run_with_stdin("ssh", args, script) do
       {:ok, output} -> {:ok, output}
@@ -334,9 +347,6 @@ defmodule CleatDeploy.Deploy.Ssh do
   defp cmd(command, args), do: Session.cmd(command, args)
   defp trim(value), do: Session.trim(value)
   defp shell_escape(value), do: Session.shell_escape(value)
-  defp ssh_base(key_path, target), do: Session.ssh_base(key_path, target)
-  defp scp_base(key_path), do: Session.scp_base(key_path)
-  defp log_ssh_base(key_path, target), do: Session.log_ssh_base(key_path, target)
 
   defp create_tarball(work_dir) do
     path = temp_path("cleat_deploy_src") <> ".tar.gz"

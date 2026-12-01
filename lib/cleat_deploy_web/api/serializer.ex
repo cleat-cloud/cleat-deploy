@@ -35,6 +35,7 @@ defmodule CleatDeployWeb.Api.Serializer do
       name: server.name,
       host_ip: server.host_ip,
       ssh_user: server.ssh_user,
+      ssh_port: server.ssh_port,
       region: server.region,
       provider: server.provider,
       deploy_mode: server.deploy_mode,
@@ -46,6 +47,7 @@ defmodule CleatDeployWeb.Api.Serializer do
       disk_gb: server.disk_gb,
       monthly_price_usd: decimal(server.monthly_price_usd),
       specs_synced_at: server.specs_synced_at,
+      edge_server_id: server.edge_server_id,
       inserted_at: server.inserted_at
     }
   end

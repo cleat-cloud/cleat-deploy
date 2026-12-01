@@ -7,6 +7,7 @@ defmodule CleatDeploy.Servers.HostStats do
 
   @skip_iface ~r/^(lo|docker|veth|br-|virbr|cni|flannel|tun|tap|wg)/
 
+  def local?(%{provider: "termux"}), do: false
   def local?(%{host_ip: ip}) when is_binary(ip), do: ip in local_ipv4s()
   def local?(_), do: false
 

@@ -7,6 +7,7 @@ defmodule CleatDeploy.CloudTest do
   alias CleatDeploy.AWS.LightsailMock
   alias CleatDeploy.Cloud
   alias CleatDeploy.HetznerMock
+  alias CleatDeploy.Servers
   alias CleatDeploy.TenancyFixtures
 
   setup :verify_on_exit!
@@ -214,6 +215,63 @@ defmodule CleatDeploy.CloudTest do
     assert updated.host_ip == "167.233.201.9"
 
     assert Enum.map(result.discovered, & &1.name) == ["fresh-box"]
+  end
+
+  test "sync_inventory leaves termux servers out of missing/updated", %{scope: scope} do
+    edge =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "cx43-for-termux",
+        provider: "hetzner",
+        aws_instance_name: "cx43-for-termux",
+        host_ip: "10.0.0.9",
+        region: "fsn1"
+      })
+
+    phone =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "gestaobem-s9",
+        provider: "termux",
+        host_ip: "127.0.0.1",
+        ssh_user: "u0_a255",
+        region: "puppe",
+        deploy_mode: "dedicated",
+        ssh_port: 22022,
+        edge_server_id: edge.id,
+        instance_status: "running"
+      })
+
+    expect(LightsailMock, :list_instances, fn "us-east-1" -> {:ok, []} end)
+    expect(HetznerMock, :list_instances, fn "fsn1" -> {:ok, []} end)
+
+    result = Cloud.sync_inventory([edge, phone])
+
+    assert Enum.map(result.missing, & &1.id) == [edge.id]
+    refute Enum.any?(result.missing, &(&1.id == phone.id))
+    refute Enum.any?(result.updated, &(&1.id == phone.id))
+    assert Servers.get_server!(scope, phone.id).instance_status == "running"
+  end
+
+  test "sync_specs on termux does not call Hetzner or Lightsail", %{scope: scope} do
+    edge =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "cx43-specs-edge",
+        provider: "hetzner",
+        region: "fsn1"
+      })
+
+    phone =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "s9-specs",
+        provider: "termux",
+        host_ip: "127.0.0.1",
+        ssh_user: "u0_a255",
+        region: "puppe",
+        deploy_mode: "dedicated",
+        ssh_port: 22022,
+        edge_server_id: edge.id
+      })
+
+    assert {:error, :unsupported_provider} = Cloud.sync_specs(phone)
   end
 
   defp spec(attrs) do

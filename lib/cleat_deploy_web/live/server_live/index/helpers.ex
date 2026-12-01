@@ -54,6 +54,14 @@ defmodule CleatDeployWeb.ServerLive.Index.Helpers do
     |> put_if_blank_or("ssh_user", "ubuntu", ["", nil])
   end
 
+  def apply_provider_defaults(%{"provider" => "termux"} = params) do
+    params
+    |> Map.put("ssh_user", "u0_a255")
+    |> Map.put("region", "puppe")
+    |> Map.put("ssh_port", "22022")
+    |> Map.put("deploy_mode", "dedicated")
+  end
+
   def apply_provider_defaults(params), do: params
 
   def put_if_blank_or(params, key, value, replace) do

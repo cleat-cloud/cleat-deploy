@@ -57,5 +57,8 @@ npm-debug.log
 # Git worktrees (subagent-driven development)
 .worktrees/
 
+# Superpowers visual companion sessions
+.superpowers/
+
 # Python bytecode from the analytics sidecar tests
 __pycache__/

@@ -1,6 +1,6 @@
 defmodule CleatDeploy.Servers do
   @moduledoc """
-  Manages deploy target servers (Lightsail and Hetzner VMs).
+  Lightsail, Hetzner, and Termux deploy targets.
   """
 
   import Ecto.Query, warn: false
@@ -36,6 +36,7 @@ defmodule CleatDeploy.Servers do
 
       %Server{}
       |> Server.changeset(attrs)
+      |> validate_termux_edge()
       |> Repo.insert()
     end
   end
@@ -113,14 +114,25 @@ defmodule CleatDeploy.Servers do
 
   def sync_specs(%Scope{tenant: tenant} = scope, %Server{tenant_id: tenant_id} = server)
       when tenant_id == tenant.id do
-    with :ok <- authorize_write(scope), do: sync_specs(server)
+    sync_specs(scope, server, &CleatDeploy.Deploy.Ssh.run_on_server/2)
   end
 
   def sync_specs(%Scope{}, %Server{}), do: {:error, :unauthorized}
 
-  def sync_specs(%Server{} = server) do
-    Cloud.sync_specs(server)
+  def sync_specs(%Scope{tenant: tenant} = scope, %Server{tenant_id: tenant_id} = server, runner)
+      when tenant_id == tenant.id do
+    with :ok <- authorize_write(scope) do
+      if Server.termux?(server) do
+        CleatDeploy.Servers.Termux.sync_ficha(server, runner)
+      else
+        Cloud.sync_specs(server)
+      end
+    end
   end
+
+  def sync_specs(%Scope{}, %Server{}, _runner), do: {:error, :unauthorized}
+
+  def sync_specs(%Server{} = server), do: Cloud.sync_specs(server)
 
   def list_resize_options(%Scope{tenant: tenant}, %Server{tenant_id: tenant_id} = server)
       when tenant_id == tenant.id do
@@ -183,6 +195,36 @@ defmodule CleatDeploy.Servers do
   end
 
   def delete_server(%Scope{}, %Server{}), do: {:error, :unauthorized}
+
+  defp validate_termux_edge(changeset) do
+    if Ecto.Changeset.get_field(changeset, :provider) == "termux" do
+      tenant_id = Ecto.Changeset.get_field(changeset, :tenant_id)
+      edge_id = Ecto.Changeset.get_field(changeset, :edge_server_id)
+
+      cond do
+        is_nil(edge_id) ->
+          changeset
+
+        true ->
+          case Repo.get_by(Server, id: edge_id, tenant_id: tenant_id) do
+            %Server{provider: provider} when provider in ["hetzner", "lightsail"] ->
+              changeset
+
+            %Server{} ->
+              Ecto.Changeset.add_error(
+                changeset,
+                :edge_server_id,
+                "must be a Hetzner or Lightsail server"
+              )
+
+            nil ->
+              Ecto.Changeset.add_error(changeset, :edge_server_id, "is invalid")
+          end
+      end
+    else
+      changeset
+    end
+  end
 
   defp authorize_write(%Scope{} = scope) do
     if Scope.can_write?(scope), do: :ok, else: {:error, :unauthorized}

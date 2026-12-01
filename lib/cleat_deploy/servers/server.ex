@@ -25,6 +25,9 @@ defmodule CleatDeploy.Servers.Server do
     field :monthly_price_usd, :decimal
     field :specs_synced_at, :utc_datetime
     field :deploy_mode, :string, default: "shared"
+    field :ssh_port, :integer, default: 22
+    field :device_status, :map
+    belongs_to :edge_server, __MODULE__
 
     belongs_to :tenant, Tenant
 
@@ -51,15 +54,34 @@ defmodule CleatDeploy.Servers.Server do
       :monthly_price_usd,
       :specs_synced_at,
       :deploy_mode,
+      :ssh_port,
+      :device_status,
+      :edge_server_id,
       :tenant_id
     ])
     |> validate_required([:name, :host_ip, :ssh_user, :region, :tenant_id])
     |> validate_inclusion(:deploy_mode, ["shared", "dedicated"])
-    |> validate_inclusion(:provider, ["lightsail", "hetzner"])
+    |> validate_inclusion(:provider, ["lightsail", "hetzner", "termux"])
+    |> validate_number(:ssh_port, greater_than_or_equal_to: 1, less_than_or_equal_to: 65535)
     |> validate_length(:name, min: 1, max: 160)
     |> validate_ipv4(:host_ip)
     |> maybe_put_ssh_key()
     |> unique_constraint(:name, name: :servers_tenant_id_name_index)
+    |> maybe_require_termux()
+  end
+
+  defp maybe_require_termux(changeset) do
+    if get_field(changeset, :provider) == "termux" do
+      changeset = validate_required(changeset, [:edge_server_id])
+
+      # Inclusion only runs on changes; deploy_mode defaults to "shared".
+      case get_field(changeset, :deploy_mode) do
+        "dedicated" -> changeset
+        _ -> add_error(changeset, :deploy_mode, "is invalid")
+      end
+    else
+      changeset
+    end
   end
 
   defp maybe_put_ssh_key(changeset) do
@@ -77,6 +99,15 @@ defmodule CleatDeploy.Servers.Server do
   def specs_configured?(%__MODULE__{} = server) do
     is_binary(server.bundle_id) and server.bundle_id != ""
   end
+
+  def termux?(%__MODULE__{provider: "termux"}), do: true
+  def termux?(_), do: false
+
+  def hop_address(%__MODULE__{host_ip: ip, ssh_port: port})
+      when is_binary(ip) and is_integer(port),
+      do: "#{ip}:#{port}"
+
+  def hop_address(%__MODULE__{host_ip: ip}), do: ip
 
   def format_ram(%__MODULE__{ram_mb: ram_mb}) when is_integer(ram_mb) and ram_mb < 1024,
     do: "#{ram_mb} MB"

@@ -112,6 +112,120 @@ defmodule CleatDeploy.ServersTest do
       assert {:error, changeset} = Servers.create_server(scope, attrs)
       assert "is invalid" in errors_on(changeset).host_ip
     end
+
+    test "accepts a termux provider with an edge server", %{scope: scope} do
+      edge =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "gestaobem-cx43-edge",
+          provider: "hetzner",
+          region: "fsn1",
+          host_ip: "203.0.113.40"
+        })
+
+      attrs = %{
+        name: "gestaobem-s9",
+        host_ip: "127.0.0.1",
+        ssh_user: "u0_a255",
+        region: "puppe",
+        provider: "termux",
+        ssh_port: 22022,
+        deploy_mode: "dedicated",
+        edge_server_id: edge.id
+      }
+
+      assert {:ok, server} = Servers.create_server(scope, attrs)
+      assert server.provider == "termux"
+      assert server.ssh_port == 22022
+      assert server.edge_server_id == edge.id
+      assert server.deploy_mode == "dedicated"
+      assert Servers.Server.termux?(server)
+      assert Servers.Server.hop_address(server) == "127.0.0.1:22022"
+    end
+
+    test "rejects termux without an edge server", %{scope: scope} do
+      attrs = %{
+        name: "s9-no-edge",
+        host_ip: "127.0.0.1",
+        ssh_user: "u0_a255",
+        region: "puppe",
+        provider: "termux",
+        deploy_mode: "dedicated"
+      }
+
+      assert {:error, changeset} = Servers.create_server(scope, attrs)
+      assert "can't be blank" in errors_on(changeset).edge_server_id
+    end
+
+    test "rejects termux whose edge is another termux box", %{scope: scope} do
+      hetzner =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "real-edge",
+          provider: "hetzner",
+          region: "fsn1"
+        })
+
+      phone =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "phone-one",
+          provider: "termux",
+          host_ip: "127.0.0.1",
+          ssh_user: "u0_a255",
+          region: "puppe",
+          deploy_mode: "dedicated",
+          ssh_port: 22022,
+          edge_server_id: hetzner.id
+        })
+
+      attrs = %{
+        name: "phone-two",
+        host_ip: "127.0.0.1",
+        ssh_user: "u0_a255",
+        region: "puppe",
+        provider: "termux",
+        deploy_mode: "dedicated",
+        ssh_port: 22023,
+        edge_server_id: phone.id
+      }
+
+      assert {:error, changeset} = Servers.create_server(scope, attrs)
+      assert "must be a Hetzner or Lightsail server" in errors_on(changeset).edge_server_id
+    end
+
+    test "rejects termux on shared deploy_mode", %{scope: scope} do
+      edge =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "shared-edge",
+          provider: "hetzner",
+          region: "fsn1"
+        })
+
+      attrs = %{
+        name: "s9-shared",
+        host_ip: "127.0.0.1",
+        ssh_user: "u0_a255",
+        region: "puppe",
+        provider: "termux",
+        deploy_mode: "shared",
+        ssh_port: 22022,
+        edge_server_id: edge.id
+      }
+
+      assert {:error, changeset} = Servers.create_server(scope, attrs)
+      assert "is invalid" in errors_on(changeset).deploy_mode
+    end
+
+    test "rejects ssh_port outside 1..65535", %{scope: scope} do
+      attrs = %{
+        name: "bad-port",
+        host_ip: "10.0.0.9",
+        ssh_user: "ubuntu",
+        region: "fsn1",
+        ssh_port: 0
+      }
+
+      assert {:error, changeset} = Servers.create_server(scope, attrs)
+      assert "must be greater than or equal to 1" in errors_on(changeset).ssh_port
+    end
   end
 
   describe "provision_server/2" do
@@ -243,6 +357,139 @@ defmodule CleatDeploy.ServersTest do
         assert script =~ "PermitRootLogin no"
         assert script =~ "MaxAuthTries 3"
       end
+    end
+  end
+
+  describe "sync_specs/2 termux" do
+    test "writes ficha attrs from the SSH runner", %{scope: scope} do
+      edge =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "cx43-ficha-edge",
+          provider: "hetzner",
+          region: "fsn1"
+        })
+
+      phone =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "s9-ficha",
+          provider: "termux",
+          host_ip: "127.0.0.1",
+          ssh_user: "u0_a255",
+          region: "puppe",
+          deploy_mode: "dedicated",
+          ssh_port: 22022,
+          edge_server_id: edge.id
+        })
+
+      json =
+        Jason.encode!(%{
+          "model" => "SM-G9650",
+          "android" => "10",
+          "hardware" => "qcom",
+          "cpu_count" => 8,
+          "knox_locked" => true,
+          "ram_mb" => 5724,
+          "disk_free_gb" => 102,
+          "battery_pct" => 100,
+          "battery_status" => "Charging",
+          "stay_on" => "7",
+          "sshd" => "run",
+          "services" => [%{"name" => "sshd", "state" => "run"}],
+          "wlan_ipv4" => "192.168.15.4"
+        })
+
+      runner = fn server, argv ->
+        assert server.id == phone.id
+        assert argv == ["bash", "-lc", "~/cleat/host-status.sh"]
+        {:ok, json}
+      end
+
+      assert {:ok, updated} = Servers.sync_specs(scope, phone, runner)
+      assert updated.bundle_name == "SM-G9650"
+      assert updated.cpu_count == 8
+      assert updated.ram_mb == 5724
+      assert updated.disk_gb == 102
+      assert updated.instance_status == "running"
+      assert updated.device_status["battery_pct"] == 100
+      assert updated.specs_synced_at
+    end
+
+    test "marks unreachable when SSH fails", %{scope: scope} do
+      edge =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "cx43-down-edge",
+          provider: "hetzner",
+          region: "fsn1"
+        })
+
+      phone =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "s9-down",
+          provider: "termux",
+          host_ip: "127.0.0.1",
+          ssh_user: "u0_a255",
+          region: "puppe",
+          deploy_mode: "dedicated",
+          ssh_port: 22022,
+          edge_server_id: edge.id,
+          bundle_name: "SM-G9650",
+          instance_status: "running"
+        })
+
+      runner = fn _server, _argv -> {:error, "Connection timed out"} end
+
+      assert {:error, :unreachable} = Servers.sync_specs(scope, phone, runner)
+      reloaded = Servers.get_server!(scope, phone.id)
+      assert reloaded.instance_status == "unreachable"
+      assert reloaded.bundle_name == "SM-G9650"
+    end
+
+    test "parses ficha when SSH stdout has a host-key warning prefix", %{scope: scope} do
+      edge =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "cx43-warn-edge",
+          provider: "hetzner",
+          region: "fsn1"
+        })
+
+      phone =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "s9-warn",
+          provider: "termux",
+          host_ip: "127.0.0.1",
+          ssh_user: "u0_a255",
+          region: "puppe",
+          deploy_mode: "dedicated",
+          ssh_port: 22022,
+          edge_server_id: edge.id
+        })
+
+      json =
+        Jason.encode!(%{
+          "model" => "SM-G9650",
+          "android" => "10",
+          "hardware" => "qcom",
+          "cpu_count" => 8,
+          "knox_locked" => true,
+          "ram_mb" => 5724,
+          "disk_free_gb" => 102,
+          "battery_pct" => 100,
+          "battery_status" => "Charging",
+          "stay_on" => "7",
+          "sshd" => "run",
+          "services" => [%{"name" => "sshd", "state" => "run"}],
+          "wlan_ipv4" => "192.168.15.4"
+        })
+
+      runner = fn _server, argv ->
+        assert argv == ["bash", "-lc", "~/cleat/host-status.sh"]
+
+        {:ok,
+         "Warning: Permanently added '127.0.0.1' (ED25519) to the list of known hosts.\n" <> json}
+      end
+
+      assert {:ok, updated} = Servers.sync_specs(scope, phone, runner)
+      assert updated.bundle_name == "SM-G9650"
     end
   end
 end

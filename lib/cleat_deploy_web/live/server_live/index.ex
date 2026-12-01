@@ -20,6 +20,7 @@ defmodule CleatDeployWeb.ServerLive.Index do
      |> assign(:form_mode, :create)
      |> assign(:plan_currency, :eur)
      |> assign(:app_counts, Apps.count_apps_by_server_id(scope))
+     |> assign(:edge_servers, edge_servers(scope))
      |> stream(:servers, Servers.list_servers(scope))}
   end
 
@@ -105,6 +106,7 @@ defmodule CleatDeployWeb.ServerLive.Index do
          |> assign(:discovered, result.discovered)
          |> assign(:app_counts, Apps.count_apps_by_server_id(scope))
          |> assign(:server_count, length(servers))
+         |> assign(:edge_servers, edge_servers_from(servers))
          |> stream(:servers, servers, reset: true)
          |> put_flash(:info, Helpers.inventory_flash(result))
          |> Helpers.maybe_flash_errors(result.errors)}
@@ -139,6 +141,7 @@ defmodule CleatDeployWeb.ServerLive.Index do
              |> assign(:confirming_server, nil)
              |> assign(:server_count, length(servers))
              |> assign(:app_counts, Apps.count_apps_by_server_id(scope))
+             |> assign(:edge_servers, edge_servers_from(servers))
              |> put_flash(:info, "#{deleted.name} removed from the panel")}
 
           {:error, :has_apps} ->
@@ -184,6 +187,7 @@ defmodule CleatDeployWeb.ServerLive.Index do
            |> stream_insert(:servers, server)
            |> assign(:discovered, discovered)
            |> assign(:server_count, socket.assigns.server_count + 1)
+           |> assign(:edge_servers, edge_servers(scope))
            |> put_flash(:info, "#{server.name} registered")}
 
         {:error, %Ecto.Changeset{}} ->
@@ -193,6 +197,16 @@ defmodule CleatDeployWeb.ServerLive.Index do
           {:noreply, put_flash(socket, :error, CleatDeployWeb.Authorize.read_only_message())}
       end
     end
+  end
+
+  defp edge_servers(scope) do
+    scope
+    |> Servers.list_servers()
+    |> edge_servers_from()
+  end
+
+  defp edge_servers_from(servers) do
+    Enum.filter(servers, &(&1.provider in ["hetzner", "lightsail"]))
   end
 
   @impl true

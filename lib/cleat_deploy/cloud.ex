@@ -10,6 +10,8 @@ defmodule CleatDeploy.Cloud do
   alias CleatDeploy.Repo
   alias CleatDeploy.Servers.Server
 
+  def sync_specs(%Server{provider: "termux"}), do: {:error, :unsupported_provider}
+
   def sync_specs(%Server{} = server) do
     with {:ok, name} <- instance_name(server) do
       case get_instance(server, name) do
@@ -49,6 +51,8 @@ defmodule CleatDeploy.Cloud do
     }
   end
 
+  def list_resize_options(%Server{provider: "termux"}), do: []
+
   def list_resize_options(%Server{} = server) do
     case list_bundles(server) do
       {:ok, bundles} ->
@@ -58,6 +62,8 @@ defmodule CleatDeploy.Cloud do
         []
     end
   end
+
+  def resize_bundle(%Server{provider: "termux"}, _), do: {:error, :unsupported_provider}
 
   def resize_bundle(%Server{} = server, bundle_id) do
     with {:ok, name} <- instance_name(server),
@@ -70,6 +76,8 @@ defmodule CleatDeploy.Cloud do
   @doc """
   Powers a cloud instance on or off, then refreshes its specs.
   """
+  def power(%Server{provider: "termux"}, _), do: {:error, :unsupported_provider}
+
   def power(%Server{} = server, action) when action in [:start, :stop] do
     with {:ok, name} <- instance_name(server),
          :ok <- do_power(server, name, action) do
@@ -98,6 +106,7 @@ defmodule CleatDeploy.Cloud do
 
   def format_price(%Server{} = server), do: Server.format_price(server)
 
+  def provider_label("termux"), do: "Termux"
   def provider_label("hetzner"), do: "Hetzner Cloud"
   def provider_label(_), do: "AWS Lightsail"
 
@@ -140,6 +149,9 @@ defmodule CleatDeploy.Cloud do
 
   defp reconcile_registered(server, catalog, {updated, missing, private, errors}) do
     cond do
+      server.provider == "termux" ->
+        {updated, missing, private, errors}
+
       private_network?(server.host_ip) ->
         case mark_status(server, "private") do
           {:ok, marked} -> {updated, missing, [marked | private], errors}

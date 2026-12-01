@@ -112,6 +112,154 @@ defmodule CleatDeployWeb.ServerLiveTest do
            )
   end
 
+  test "registers a termux server against an edge VM", %{conn: conn, scope: scope} do
+    edge =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "gestaobem-cx43",
+        provider: "hetzner",
+        region: "fsn1",
+        host_ip: "203.0.113.9"
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/servers/new")
+
+    view
+    |> element("#form-mode-register")
+    |> render_click()
+
+    assert has_element?(view, "#server-form")
+    assert has_element?(view, "#server_provider")
+
+    assert view
+           |> form("#server-form",
+             server: %{
+               name: "gestaobem-s9",
+               host_ip: "127.0.0.1",
+               provider: "termux",
+               ssh_user: "u0_a255",
+               region: "puppe",
+               ssh_port: "22022",
+               edge_server_id: "#{edge.id}"
+             }
+           )
+           |> render_submit()
+
+    assert_redirect(view, ~p"/servers")
+
+    [phone] =
+      scope
+      |> Servers.list_servers()
+      |> Enum.filter(&(&1.name == "gestaobem-s9"))
+
+    assert phone.provider == "termux"
+    assert phone.ssh_port == 22022
+    assert phone.edge_server_id == edge.id
+    assert phone.deploy_mode == "dedicated"
+  end
+
+  test "registering termux overwrites leftover Hetzner SSH defaults", %{conn: conn, scope: scope} do
+    edge =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "gestaobem-cx43-defaults",
+        provider: "hetzner",
+        region: "fsn1",
+        host_ip: "203.0.113.9"
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/servers/new")
+
+    view
+    |> element("#form-mode-register")
+    |> render_click()
+
+    assert view
+           |> form("#server-form",
+             server: %{
+               name: "gestaobem-s9-leftover",
+               host_ip: "127.0.0.1",
+               provider: "termux",
+               ssh_user: "ubuntu",
+               region: "fsn1",
+               ssh_port: "22",
+               edge_server_id: "#{edge.id}"
+             }
+           )
+           |> render_submit()
+
+    assert_redirect(view, ~p"/servers")
+
+    [phone] =
+      scope
+      |> Servers.list_servers()
+      |> Enum.filter(&(&1.name == "gestaobem-s9-leftover"))
+
+    assert phone.ssh_user == "u0_a255"
+    assert phone.region == "puppe"
+    assert phone.ssh_port == 22022
+    assert phone.deploy_mode == "dedicated"
+  end
+
+  test "termux card shows hop instead of static IP", %{conn: conn, scope: scope} do
+    edge =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "cx43-dir",
+        provider: "hetzner",
+        region: "fsn1",
+        host_ip: "203.0.113.9"
+      })
+
+    TenancyFixtures.server_fixture(scope, %{
+      name: "gestaobem-s9-dir",
+      provider: "termux",
+      host_ip: "127.0.0.1",
+      ssh_user: "u0_a255",
+      region: "puppe",
+      deploy_mode: "dedicated",
+      ssh_port: 22022,
+      edge_server_id: edge.id,
+      instance_status: "running"
+    })
+
+    {:ok, view, _html} = live(conn, ~p"/servers")
+
+    assert has_element?(view, "#servers-list", "gestaobem-s9-dir")
+    html = render(view)
+    assert html =~ "Hop"
+    assert html =~ "127.0.0.1:22022"
+  end
+
+  test "termux with zero apps can be removed while a running Hetzner cannot", %{
+    conn: conn,
+    scope: scope
+  } do
+    hetzner =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "gestaobem-cx43-running",
+        provider: "hetzner",
+        region: "fsn1",
+        host_ip: "203.0.113.9",
+        instance_status: "running"
+      })
+
+    phone =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "gestaobem-s9-remove",
+        provider: "termux",
+        host_ip: "127.0.0.1",
+        ssh_user: "u0_a255",
+        region: "puppe",
+        deploy_mode: "dedicated",
+        ssh_port: 22022,
+        edge_server_id: hetzner.id,
+        instance_status: "running"
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/servers")
+
+    assert has_element?(view, "#remove-server-#{phone.id}")
+    refute has_element?(view, "#remove-server-#{hetzner.id}")
+  end
+
   test "check cloud marks gone Lightsail VMs missing and can remove them", %{
     conn: conn,
     scope: scope
