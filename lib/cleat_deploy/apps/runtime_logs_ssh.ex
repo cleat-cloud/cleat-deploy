@@ -3,6 +3,7 @@ defmodule CleatDeploy.Apps.RuntimeLogsSsh do
   @behaviour CleatDeploy.Apps.RuntimeLogs
 
   alias CleatDeploy.Deploy.Ssh
+  alias CleatDeploy.Servers.HostStats
   alias CleatDeploy.Servers.Server
 
   @impl true
@@ -26,31 +27,7 @@ defmodule CleatDeploy.Apps.RuntimeLogsSsh do
   defp ssh_subject(subject, _server), do: subject
 
   defp local_journal?(server) do
-    System.find_executable("journalctl") != nil and local_server?(server)
-  end
-
-  defp local_server?(%{host_ip: host_ip}) when is_binary(host_ip) do
-    host_ip in local_ipv4s()
-  end
-
-  defp local_server?(_), do: false
-
-  defp local_ipv4s do
-    case :inet.getifaddrs() do
-      {:ok, ifaces} ->
-        ifaces
-        |> Enum.flat_map(fn {_name, opts} ->
-          case Keyword.get(opts, :addr) do
-            {a, b, c, d} -> ["#{a}.#{b}.#{c}.#{d}"]
-            _ -> []
-          end
-        end)
-        |> Kernel.++(["127.0.0.1"])
-        |> Enum.uniq()
-
-      _ ->
-        ["127.0.0.1"]
-    end
+    System.find_executable("journalctl") != nil and HostStats.local?(server)
   end
 
   defp run_local(argv) do

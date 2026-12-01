@@ -58,6 +58,34 @@ defmodule CleatDeploy.Deploy.TargetTest do
     assert updated.host_ip == "52.73.89.19"
   end
 
+  test "sync_server_host_ip/2 does not overwrite a Termux hop IP", %{scope: scope} do
+    edge =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "cx43-hop-edge",
+        provider: "hetzner",
+        region: "fsn1",
+        host_ip: "203.0.113.9"
+      })
+
+    phone =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "gestaobem-s9-hop",
+        provider: "termux",
+        host_ip: "127.0.0.1",
+        ssh_user: "u0_a255",
+        region: "puppe",
+        deploy_mode: "dedicated",
+        ssh_port: 22022,
+        edge_server_id: edge.id
+      })
+
+    assert {:ok, updated} = Target.sync_server_host_ip(phone, "203.0.113.9")
+    assert updated.host_ip == "127.0.0.1"
+
+    reloaded = CleatDeploy.Servers.get_server!(scope, phone.id)
+    assert reloaded.host_ip == "127.0.0.1"
+  end
+
   test "reconcile_server_ips/0 updates a server when every app host points at one IP", %{
     scope: scope
   } do
@@ -68,7 +96,7 @@ defmodule CleatDeploy.Deploy.TargetTest do
       github_repo: "owner/app-#{System.unique_integer()}"
     })
 
-    expect(CleatDeploy.Deploy.DnsMock, :lookup_a, fn "app.gestaobem.com" ->
+    expect(CleatDeploy.Deploy.DnsMock, :lookup_a, 2, fn "app.gestaobem.com" ->
       {:ok, ["52.73.89.19"]}
     end)
 
@@ -77,6 +105,43 @@ defmodule CleatDeploy.Deploy.TargetTest do
 
     reloaded = CleatDeploy.Servers.get_server!(scope, server.id)
     assert reloaded.host_ip == "52.73.89.19"
+  end
+
+  test "reconcile_server_ips/0 does not overwrite a Termux hop IP", %{scope: scope} do
+    edge =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "cx43-reconcile-edge",
+        provider: "hetzner",
+        region: "fsn1",
+        host_ip: "203.0.113.9"
+      })
+
+    phone =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "gestaobem-s9-reconcile",
+        provider: "termux",
+        host_ip: "127.0.0.1",
+        ssh_user: "u0_a255",
+        region: "puppe",
+        deploy_mode: "dedicated",
+        ssh_port: 22022,
+        edge_server_id: edge.id
+      })
+
+    TenancyFixtures.app_fixture(scope, phone, %{
+      host: "s9-app.gestaobem.com",
+      github_repo: "owner/s9-#{System.unique_integer()}"
+    })
+
+    expect(CleatDeploy.Deploy.DnsMock, :lookup_a, fn "s9-app.gestaobem.com" ->
+      {:ok, ["203.0.113.9"]}
+    end)
+
+    results = Target.reconcile_server_ips()
+    assert {"gestaobem-s9-reconcile", :ok} in results
+
+    reloaded = CleatDeploy.Servers.get_server!(scope, phone.id)
+    assert reloaded.host_ip == "127.0.0.1"
   end
 
   test "reconcile_server_ips/0 does not change a shared server when app hosts disagree", %{

@@ -15,6 +15,9 @@ defmodule CleatDeploy.Deploy.Target do
 
   def sync_server_host_ip(%Server{} = server, ip) when is_binary(ip) do
     cond do
+      Server.termux?(server) ->
+        {:ok, server}
+
       server.host_ip == ip ->
         {:ok, server}
 
@@ -51,9 +54,19 @@ defmodule CleatDeploy.Deploy.Target do
         {server.name, :ok}
 
       [ip] ->
-        case Servers.update_host_ip(server, ip) do
-          {:ok, _updated} -> {server.name, {:updated, ip}}
-          {:error, reason} -> {server.name, {:error, reason}}
+        case sync_server_host_ip(server, ip) do
+          {:ok, %Server{host_ip: ^ip}} ->
+            if server.host_ip == ip do
+              {server.name, :ok}
+            else
+              {server.name, {:updated, ip}}
+            end
+
+          {:ok, _unchanged} ->
+            {server.name, :ok}
+
+          {:error, reason} ->
+            {server.name, {:error, reason}}
         end
 
       many ->

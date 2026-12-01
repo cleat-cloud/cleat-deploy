@@ -66,6 +66,7 @@ defmodule CleatDeploy.Servers.HostStatsTest do
     refute HostStats.local?(%{host_ip: "10.0.0.1"})
     refute HostStats.local?(nil)
     assert HostStats.local?(%{host_ip: "127.0.0.1"})
+    refute HostStats.local?(%{provider: "termux", host_ip: "127.0.0.1"})
   end
 
   @df """

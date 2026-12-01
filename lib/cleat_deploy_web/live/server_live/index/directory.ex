@@ -256,6 +256,8 @@ defmodule CleatDeployWeb.ServerLive.Index.Directory do
   def status_hint(_), do: "Open to sync cloud specs"
 
   def removable_from_panel?(server, app_counts) do
-    server.instance_status in ["missing", "private"] and Map.get(app_counts, server.id, 0) == 0
+    Map.get(app_counts, server.id, 0) == 0 and
+      (server.instance_status in ["missing", "private"] or
+         CleatDeploy.Servers.Server.termux?(server))
   end
 end
