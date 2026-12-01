@@ -25,6 +25,9 @@ defmodule CleatDeploy.Servers.Server do
     field :monthly_price_usd, :decimal
     field :specs_synced_at, :utc_datetime
     field :deploy_mode, :string, default: "shared"
+    field :ssh_port, :integer, default: 22
+    field :device_status, :map
+    belongs_to :edge_server, __MODULE__
 
     belongs_to :tenant, Tenant
 
@@ -51,6 +54,9 @@ defmodule CleatDeploy.Servers.Server do
       :monthly_price_usd,
       :specs_synced_at,
       :deploy_mode,
+      :ssh_port,
+      :device_status,
+      :edge_server_id,
       :tenant_id
     ])
     |> validate_required([:name, :host_ip, :ssh_user, :region, :tenant_id])
