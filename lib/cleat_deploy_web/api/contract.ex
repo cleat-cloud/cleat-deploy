@@ -20,9 +20,9 @@ defmodule CleatDeployWeb.Api.Contract do
       app_id slug range pageviews uniques series paths referrers utm stale
     ),
     "server" => ~w(
-      id name host_ip ssh_user region provider deploy_mode instance_status
+      id name host_ip ssh_user ssh_port region provider deploy_mode instance_status
       bundle_id bundle_name cpu_count ram_mb disk_gb monthly_price_usd
-      specs_synced_at inserted_at
+      specs_synced_at edge_server_id inserted_at
     ),
     "deployment" => ~w(
       id app_id git_sha git_ref status triggered_by started_at finished_at
