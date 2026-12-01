@@ -75,7 +75,9 @@ defmodule CleatDeployWeb.ServerLive.Index.Directory do
                   id={"copy-ip-#{server.id}"}
                   type="button"
                   phx-hook=".Copy"
-                  data-clipboard={if(hop?, do: CleatDeploy.Servers.Server.hop_address(server), else: server.host_ip)}
+                  data-clipboard={
+                    if(hop?, do: CleatDeploy.Servers.Server.hop_address(server), else: server.host_ip)
+                  }
                   class="text-hd-muted transition-colors hover:text-hd-text"
                   aria-label={if(hop?, do: "Copy hop", else: "Copy IP")}
                 >
