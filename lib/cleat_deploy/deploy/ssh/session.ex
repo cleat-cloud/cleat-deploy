@@ -39,8 +39,9 @@ defmodule CleatDeploy.Deploy.Ssh.Session do
 
   def write_temp_key(%{ssh_private_key_encrypted: key}) do
     path = temp_path(@identity_prefix)
+    pem = pem_with_trailing_newline(key)
 
-    case File.write(path, key) do
+    case File.write(path, pem) do
       :ok ->
         case File.chmod(path, 0o600) do
           :ok ->
@@ -55,6 +56,10 @@ defmodule CleatDeploy.Deploy.Ssh.Session do
         _ = File.rm(path)
         {:error, "Could not write SSH key: #{inspect(reason)}"}
     end
+  end
+
+  defp pem_with_trailing_newline(key) when is_binary(key) do
+    if String.ends_with?(key, "\n"), do: key, else: key <> "\n"
   end
 
   def temp_path(prefix) when is_binary(prefix) do
