@@ -443,5 +443,53 @@ defmodule CleatDeploy.ServersTest do
       assert reloaded.instance_status == "unreachable"
       assert reloaded.bundle_name == "SM-G9650"
     end
+
+    test "parses ficha when SSH stdout has a host-key warning prefix", %{scope: scope} do
+      edge =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "cx43-warn-edge",
+          provider: "hetzner",
+          region: "fsn1"
+        })
+
+      phone =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "s9-warn",
+          provider: "termux",
+          host_ip: "127.0.0.1",
+          ssh_user: "u0_a255",
+          region: "puppe",
+          deploy_mode: "dedicated",
+          ssh_port: 22022,
+          edge_server_id: edge.id
+        })
+
+      json =
+        Jason.encode!(%{
+          "model" => "SM-G9650",
+          "android" => "10",
+          "hardware" => "qcom",
+          "cpu_count" => 8,
+          "knox_locked" => true,
+          "ram_mb" => 5724,
+          "disk_free_gb" => 102,
+          "battery_pct" => 100,
+          "battery_status" => "Charging",
+          "stay_on" => "7",
+          "sshd" => "run",
+          "services" => [%{"name" => "sshd", "state" => "run"}],
+          "wlan_ipv4" => "192.168.15.4"
+        })
+
+      runner = fn _server, argv ->
+        assert argv == ["bash", "-lc", "~/cleat/host-status.sh"]
+
+        {:ok,
+         "Warning: Permanently added '127.0.0.1' (ED25519) to the list of known hosts.\n" <> json}
+      end
+
+      assert {:ok, updated} = Servers.sync_specs(scope, phone, runner)
+      assert updated.bundle_name == "SM-G9650"
+    end
   end
 end

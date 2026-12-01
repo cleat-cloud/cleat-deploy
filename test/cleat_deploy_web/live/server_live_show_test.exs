@@ -109,4 +109,38 @@ defmodule CleatDeployWeb.ServerLiveShowTest do
     assert render(view) =~ "Micro"
     assert render(view) =~ "Instance plan updated"
   end
+
+  test "sync specs reloads Termux status when the hop is unreachable", %{conn: conn, scope: scope} do
+    edge =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "cx43-show-edge",
+        provider: "hetzner",
+        region: "fsn1"
+      })
+
+    phone =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "s9-show-down",
+        provider: "termux",
+        host_ip: "127.0.0.1",
+        ssh_user: "u0_a255",
+        region: "puppe",
+        deploy_mode: "dedicated",
+        ssh_port: 22022,
+        edge_server_id: edge.id,
+        bundle_name: "SM-G9650",
+        instance_status: "running"
+      })
+
+    {:ok, view, html} = live(conn, ~p"/servers/#{phone.id}")
+    assert html =~ "SM-G9650"
+    assert html =~ "running"
+
+    view |> element("#sync-specs-button") |> render_click()
+
+    html = render(view)
+    assert html =~ "Could not reach the Termux hop"
+    assert html =~ "unreachable"
+    assert html =~ "SM-G9650"
+  end
 end

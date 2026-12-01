@@ -44,7 +44,12 @@ defmodule CleatDeployWeb.ServerLive.Show do
         {:noreply, put_flash(socket, :error, "Set the instance name to sync specs")}
 
       {:error, :unreachable} ->
-        {:noreply, put_flash(socket, :error, "Could not reach the Termux hop")}
+        reloaded = Servers.get_server!(scope, socket.assigns.server.id)
+
+        {:noreply,
+         socket
+         |> assign(:server, reloaded)
+         |> put_flash(:error, "Could not reach the Termux hop")}
 
       {:error, :invalid_ficha} ->
         {:noreply, put_flash(socket, :error, "Termux host-status.sh returned invalid JSON")}

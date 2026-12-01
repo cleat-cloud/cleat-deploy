@@ -10,7 +10,7 @@ defmodule CleatDeploy.Servers.Termux do
   def sync_ficha(%Server{} = server, runner \\ &Ssh.run_on_server/2) do
     case runner.(server, ["bash", "-lc", "~/cleat/host-status.sh"]) do
       {:ok, stdout} ->
-        with {:ok, attrs} <- parse_ficha(stdout) do
+        with {:ok, attrs} <- parse_ficha(json_payload(stdout)) do
           server
           |> Server.changeset(Map.put(attrs, :specs_synced_at, DateTime.utc_now(:second)))
           |> Repo.update()
@@ -46,6 +46,23 @@ defmodule CleatDeploy.Servers.Termux do
   end
 
   def parse_ficha(_), do: {:error, :invalid_ficha}
+
+  defp json_payload(stdout) when is_binary(stdout) do
+    with {from, _} <- :binary.match(stdout, "{"),
+         {to, _} <- last_match(stdout, "}"),
+         true <- to >= from do
+      binary_part(stdout, from, to - from + 1)
+    else
+      _ -> stdout
+    end
+  end
+
+  defp last_match(bin, pattern) do
+    case :binary.matches(bin, pattern) do
+      [] -> :nomatch
+      matches -> List.last(matches)
+    end
+  end
 
   defp device_status(map) do
     map
