@@ -160,6 +160,7 @@ defmodule CleatDeployWeb.ServerLive.Show do
               value={@server.instance_status || "—"}
             />
             <.info_tile
+              :if={not Server.termux?(@server)}
               label="Cost"
               value={Server.format_price(@server)}
               sub={provider_label(@server)}
@@ -179,7 +180,40 @@ defmodule CleatDeployWeb.ServerLive.Show do
           </div>
         </div>
 
-        <div class="paas-card space-y-4 p-5">
+        <div :if={Server.termux?(@server)} id="server-device-telemetry" class="paas-card p-5">
+          <div class="grid gap-x-6 gap-y-5 sm:grid-cols-2 lg:grid-cols-4">
+            <.info_tile label="Model" value={@server.bundle_name || "—"} mono />
+            <.info_tile
+              label="Android"
+              value={get_in(@server.device_status || %{}, ["android"]) || "—"}
+            />
+            <.info_tile
+              label="Hardware"
+              value={get_in(@server.device_status || %{}, ["hardware"]) || "—"}
+            />
+            <.info_tile
+              label="Battery"
+              value={battery_value(@server.device_status)}
+              sub={get_in(@server.device_status || %{}, ["battery_status"])}
+            />
+            <.info_tile
+              label="stay_on"
+              value={get_in(@server.device_status || %{}, ["stay_on"]) || "—"}
+              mono
+            />
+            <.info_tile label="Knox" value={knox_value(@server.device_status)} />
+            <.info_tile label="sshd" value={get_in(@server.device_status || %{}, ["sshd"]) || "—"} />
+            <.info_tile label="Hop" value={Server.hop_address(@server)} mono />
+            <.info_tile
+              label="wlan"
+              value={get_in(@server.device_status || %{}, ["wlan_ipv4"]) || "—"}
+              mono
+            />
+            <.info_tile label="sv" value={sv_value(@server.device_status)} />
+          </div>
+        </div>
+
+        <div :if={not Server.termux?(@server)} class="paas-card space-y-4 p-5">
           <div class="space-y-0.5">
             <h3 class="text-sm font-medium text-hd-text">
               Upgrade or downgrade plan
@@ -256,7 +290,24 @@ defmodule CleatDeployWeb.ServerLive.Show do
   end
 
   defp provider_label(%Server{provider: "hetzner"}), do: "Hetzner Cloud"
+  defp provider_label(%Server{provider: "termux"}), do: "Termux"
   defp provider_label(_), do: "AWS Lightsail"
+
+  defp battery_value(%{"battery_pct" => pct}) when is_integer(pct), do: "#{pct}%"
+  defp battery_value(_), do: "—"
+
+  defp knox_value(%{"knox_locked" => true}), do: "locked"
+  defp knox_value(%{"knox_locked" => false}), do: "unlocked"
+  defp knox_value(_), do: "—"
+
+  defp sv_value(%{"services" => services}) when is_list(services) do
+    Enum.map_join(services, ", ", fn
+      %{"name" => name, "state" => state} -> "#{name}=#{state}"
+      _ -> "?"
+    end)
+  end
+
+  defp sv_value(_), do: "—"
 
   defp format_synced_at(nil), do: "Never"
 
