@@ -112,6 +112,120 @@ defmodule CleatDeploy.ServersTest do
       assert {:error, changeset} = Servers.create_server(scope, attrs)
       assert "is invalid" in errors_on(changeset).host_ip
     end
+
+    test "accepts a termux provider with an edge server", %{scope: scope} do
+      edge =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "gestaobem-cx43-edge",
+          provider: "hetzner",
+          region: "fsn1",
+          host_ip: "203.0.113.40"
+        })
+
+      attrs = %{
+        name: "gestaobem-s9",
+        host_ip: "127.0.0.1",
+        ssh_user: "u0_a255",
+        region: "puppe",
+        provider: "termux",
+        ssh_port: 22022,
+        deploy_mode: "dedicated",
+        edge_server_id: edge.id
+      }
+
+      assert {:ok, server} = Servers.create_server(scope, attrs)
+      assert server.provider == "termux"
+      assert server.ssh_port == 22022
+      assert server.edge_server_id == edge.id
+      assert server.deploy_mode == "dedicated"
+      assert Servers.Server.termux?(server)
+      assert Servers.Server.hop_address(server) == "127.0.0.1:22022"
+    end
+
+    test "rejects termux without an edge server", %{scope: scope} do
+      attrs = %{
+        name: "s9-no-edge",
+        host_ip: "127.0.0.1",
+        ssh_user: "u0_a255",
+        region: "puppe",
+        provider: "termux",
+        deploy_mode: "dedicated"
+      }
+
+      assert {:error, changeset} = Servers.create_server(scope, attrs)
+      assert "can't be blank" in errors_on(changeset).edge_server_id
+    end
+
+    test "rejects termux whose edge is another termux box", %{scope: scope} do
+      hetzner =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "real-edge",
+          provider: "hetzner",
+          region: "fsn1"
+        })
+
+      phone =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "phone-one",
+          provider: "termux",
+          host_ip: "127.0.0.1",
+          ssh_user: "u0_a255",
+          region: "puppe",
+          deploy_mode: "dedicated",
+          ssh_port: 22022,
+          edge_server_id: hetzner.id
+        })
+
+      attrs = %{
+        name: "phone-two",
+        host_ip: "127.0.0.1",
+        ssh_user: "u0_a255",
+        region: "puppe",
+        provider: "termux",
+        deploy_mode: "dedicated",
+        ssh_port: 22023,
+        edge_server_id: phone.id
+      }
+
+      assert {:error, changeset} = Servers.create_server(scope, attrs)
+      assert "must be a Hetzner or Lightsail server" in errors_on(changeset).edge_server_id
+    end
+
+    test "rejects termux on shared deploy_mode", %{scope: scope} do
+      edge =
+        TenancyFixtures.server_fixture(scope, %{
+          name: "shared-edge",
+          provider: "hetzner",
+          region: "fsn1"
+        })
+
+      attrs = %{
+        name: "s9-shared",
+        host_ip: "127.0.0.1",
+        ssh_user: "u0_a255",
+        region: "puppe",
+        provider: "termux",
+        deploy_mode: "shared",
+        ssh_port: 22022,
+        edge_server_id: edge.id
+      }
+
+      assert {:error, changeset} = Servers.create_server(scope, attrs)
+      assert "is invalid" in errors_on(changeset).deploy_mode
+    end
+
+    test "rejects ssh_port outside 1..65535", %{scope: scope} do
+      attrs = %{
+        name: "bad-port",
+        host_ip: "10.0.0.9",
+        ssh_user: "ubuntu",
+        region: "fsn1",
+        ssh_port: 0
+      }
+
+      assert {:error, changeset} = Servers.create_server(scope, attrs)
+      assert "must be greater than or equal to 1" in errors_on(changeset).ssh_port
+    end
   end
 
   describe "provision_server/2" do
