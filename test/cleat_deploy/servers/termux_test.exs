@@ -124,17 +124,36 @@ defmodule CleatDeploy.Servers.TermuxTest do
     assert script =~ "load average"
   end
 
+  test "parse_services keeps sv order and drops junk" do
+    json =
+      Jason.encode!(%{
+        "services" => [
+          %{"name" => "cleat-hop", "state" => "run"},
+          %{"name" => "redis", "state" => "run"},
+          %{"nope" => true},
+          %{"name" => "waha", "state" => "run"}
+        ]
+      })
+
+    assert Termux.parse_services(json) == [
+             %{name: "cleat-hop", state: "run"},
+             %{name: "redis", state: "run"},
+             %{name: "waha", state: "run"}
+           ]
+  end
+
   test "sample SSHes host-status.sh and returns resources plus live counters" do
     runner = fn _server, argv ->
       assert argv == ["bash", "-lc", "~/cleat/host-status.sh"]
       {:ok, Jason.encode!(@live_payload)}
     end
 
-    assert {:ok, %{resources: resources, live: live}} =
+    assert {:ok, %{resources: resources, live: live, services: services}} =
              Termux.sample(%{provider: "termux"}, runner)
 
     assert resources.disk.pct == 12.0
     assert live.cpu_pct == 12.0
     assert live.net.in == 2_275_587_173
+    assert services == [%{name: "sshd", state: "run"}]
   end
 end
