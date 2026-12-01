@@ -17,7 +17,7 @@ defmodule CleatDeployWeb.ServerLive.Index.Directory do
             No registered VM instances
           </h3>
           <p class="mx-auto mt-1 max-w-md text-xs leading-relaxed text-hd-muted">
-            Register a Hetzner Cloud or AWS Lightsail VM with its SSH key to start deploying.
+            Register a Hetzner Cloud or AWS Lightsail VM or a Termux hop with its SSH key to start deploying.
           </p>
           <.link navigate={~p"/servers/new"} class="paas-btn-primary mt-4 inline-flex">
             Register New Server
@@ -67,16 +67,17 @@ defmodule CleatDeployWeb.ServerLive.Index.Directory do
             </p>
 
             <div class="flex items-center justify-between border-t border-hd-border/60 pt-3">
-              <span class="text-xs text-hd-muted">Static IP</span>
+              <% hop? = CleatDeploy.Servers.Server.termux?(server) %>
+              <span class="text-xs text-hd-muted">{if(hop?, do: "Hop", else: "Static IP")}</span>
               <span class="flex items-center gap-1.5 font-mono text-xs text-hd-secondary">
-                {server.host_ip}
+                {if(hop?, do: CleatDeploy.Servers.Server.hop_address(server), else: server.host_ip)}
                 <button
                   id={"copy-ip-#{server.id}"}
                   type="button"
                   phx-hook=".Copy"
-                  data-clipboard={server.host_ip}
+                  data-clipboard={if(hop?, do: CleatDeploy.Servers.Server.hop_address(server), else: server.host_ip)}
                   class="text-hd-muted transition-colors hover:text-hd-text"
-                  aria-label="Copy IP"
+                  aria-label={if(hop?, do: "Copy hop", else: "Copy IP")}
                 >
                   <.icon name="hero-clipboard-document" class="size-3.5" />
                 </button>

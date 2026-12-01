@@ -157,6 +157,35 @@ defmodule CleatDeployWeb.ServerLiveTest do
     assert phone.deploy_mode == "dedicated"
   end
 
+  test "termux card shows hop instead of static IP", %{conn: conn, scope: scope} do
+    edge =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "cx43-dir",
+        provider: "hetzner",
+        region: "fsn1",
+        host_ip: "203.0.113.9"
+      })
+
+    TenancyFixtures.server_fixture(scope, %{
+      name: "gestaobem-s9-dir",
+      provider: "termux",
+      host_ip: "127.0.0.1",
+      ssh_user: "u0_a255",
+      region: "puppe",
+      deploy_mode: "dedicated",
+      ssh_port: 22022,
+      edge_server_id: edge.id,
+      instance_status: "running"
+    })
+
+    {:ok, view, _html} = live(conn, ~p"/servers")
+
+    assert has_element?(view, "#servers-list", "gestaobem-s9-dir")
+    html = render(view)
+    assert html =~ "Hop"
+    assert html =~ "127.0.0.1:22022"
+  end
+
   test "check cloud marks gone Lightsail VMs missing and can remove them", %{
     conn: conn,
     scope: scope
