@@ -144,6 +144,7 @@ defmodule CleatDeployWeb.DashboardLive do
 
         <.panel
           :if={Server.termux?(@insights.server)}
+          apps={apps_on_server(@insights)}
           disk_pct={usage_pct(@resources && @resources.disk)}
           disk_hint={usage_hint(@resources && @resources.disk)}
           mem_pct={usage_pct(@resources && @resources.memory)}
@@ -156,39 +157,23 @@ defmodule CleatDeployWeb.DashboardLive do
         <div
           :if={not Server.termux?(@insights.server)}
           id="fleet-stats"
-          class="paas-card grid grid-cols-2 lg:grid-cols-4"
+          class="paas-card grid grid-cols-3"
         >
-          <.link
-            navigate={~p"/servers"}
-            class="border-r border-b border-hd-border/60 p-5 transition-colors hover:bg-hd-raised/30 lg:border-b-0"
-          >
-            <p class="text-[13px] text-hd-secondary">Servers</p>
-            <div class="mt-1.5 flex items-baseline gap-2">
-              <p class="font-mono text-[28px] leading-8 font-medium tabular-nums tracking-tight text-hd-text">
-                {@server_count}
-              </p>
-              <p class="text-xs text-hd-muted">registered</p>
-            </div>
-          </.link>
-
           <.link
             id="metric-apps"
             navigate={~p"/apps"}
-            class="border-b border-hd-border/60 p-5 transition-colors hover:bg-hd-raised/30 lg:border-r lg:border-b-0"
+            class="border-r border-hd-border/60 p-5 transition-colors hover:bg-hd-raised/30"
           >
             <p class="text-[13px] text-hd-secondary">Apps</p>
             <div class="mt-1.5 flex items-baseline gap-2">
               <p class="font-mono text-[28px] leading-8 font-medium tabular-nums tracking-tight text-hd-text">
-                {@app_count}
+                {apps_on_server(@insights)}
               </p>
               <p class="text-xs text-hd-muted">deployed</p>
             </div>
           </.link>
 
-          <div
-            id="metric-disk"
-            class="border-r border-hd-border/60 p-5"
-          >
+          <div id="metric-disk" class="border-r border-hd-border/60 p-5">
             <p class="text-[13px] text-hd-secondary">Disk used</p>
             <div class="mt-1.5 flex items-baseline gap-2">
               <p class="font-mono text-[28px] leading-8 font-medium tabular-nums tracking-tight text-hd-text">
@@ -259,6 +244,12 @@ defmodule CleatDeployWeb.DashboardLive do
   end
 
   defp server_spec(server, resources), do: Phone.spec(server, resources)
+
+  defp apps_on_server(%{runtimes: runtimes}) when is_map(runtimes) do
+    runtimes |> Map.values() |> Enum.sum()
+  end
+
+  defp apps_on_server(_), do: 0
 
   defp status_class("running"), do: "text-hd-green"
   defp status_class("missing"), do: "text-hd-red"

@@ -67,6 +67,7 @@ defmodule CleatDeployWeb.DashboardLive.Phone do
     :erlang.float_to_binary(bytes / 1_073_741_824, decimals: 1)
   end
 
+  attr :apps, :integer, required: true
   attr :disk_pct, :string, required: true
   attr :disk_hint, :string, required: true
   attr :mem_pct, :string, required: true
@@ -77,29 +78,40 @@ defmodule CleatDeployWeb.DashboardLive.Phone do
 
   def panel(assigns) do
     ~H"""
-    <div id="phone-stats" class="paas-card grid grid-cols-2 lg:grid-cols-4">
-      <.stat
-        id="metric-disk"
-        label="Disk used"
-        value={@disk_pct}
-        hint={@disk_hint}
-        class="border-r border-b border-hd-border/60 p-5 lg:border-b-0"
-      />
-      <.stat
-        id="metric-memory"
-        label="Memory used"
-        value={@mem_pct}
-        hint={@mem_hint}
-        class="border-b border-hd-border/60 p-5 lg:border-r lg:border-b-0"
-      />
-      <.stat
-        id="metric-cpu"
-        label="CPU"
-        value={@cpu}
-        hint="load × 100 · 1 vCPU"
-        class="border-r border-hd-border/60 p-5"
-      />
-      <.stat id="metric-network" label="Network" value={@network} class="p-5" />
+    <div id="phone-stats" class="paas-card">
+      <div class="grid grid-cols-3">
+        <.stat
+          id="metric-apps"
+          label="Apps"
+          value={to_string(@apps)}
+          hint="deployed"
+          class="border-r border-b border-hd-border/60 p-5"
+        />
+        <.stat
+          id="metric-disk"
+          label="Disk used"
+          value={@disk_pct}
+          hint={@disk_hint}
+          class="border-r border-b border-hd-border/60 p-5"
+        />
+        <.stat
+          id="metric-memory"
+          label="Memory used"
+          value={@mem_pct}
+          hint={@mem_hint}
+          class="border-b border-hd-border/60 p-5"
+        />
+      </div>
+      <div class="grid grid-cols-2">
+        <.stat
+          id="metric-cpu"
+          label="CPU"
+          value={@cpu}
+          hint="load × 100 · 1 vCPU"
+          class="border-r border-hd-border/60 p-5"
+        />
+        <.stat id="metric-network" label="Network" value={@network} class="p-5" />
+      </div>
     </div>
 
     <div

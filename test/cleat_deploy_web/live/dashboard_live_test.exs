@@ -86,6 +86,8 @@ defmodule CleatDeployWeb.DashboardLiveTest do
     {:ok, view, html} = live(conn, ~p"/")
     assert has_element?(view, "#dashboard")
     assert has_element?(view, "#fleet-stats", "Apps")
+    refute has_element?(view, "#fleet-stats", "Servers")
+    refute has_element?(view, "#fleet-stats", "registered")
     assert has_element?(view, "#metric-disk", "Disk used")
     assert has_element?(view, "#metric-memory", "Memory used")
     refute has_element?(view, "#dashboard-hero")
@@ -160,7 +162,7 @@ defmodule CleatDeployWeb.DashboardLiveTest do
     assert Settings.get_setting(scope).active_server_id == nil
   end
 
-  test "configured apps stays tenant-wide while language bars follow the active server", %{
+  test "apps disk and memory cards follow the active server", %{
     conn: conn,
     scope: scope
   } do
@@ -190,14 +192,17 @@ defmodule CleatDeployWeb.DashboardLiveTest do
 
     {:ok, view, _html} = live(conn, ~p"/")
 
-    assert has_element?(view, "#metric-apps", "3")
+    assert has_element?(view, "#metric-apps", "1")
+    refute has_element?(view, "#metric-apps", "3")
+    refute has_element?(view, "#fleet-stats", "Servers")
     assert has_element?(view, "#chart-runtimes", "1 registered on this server")
 
     view
     |> element("#active-server-form")
     |> render_change(%{"server_id" => to_string(stopped.id)})
 
-    assert has_element?(view, "#metric-apps", "3")
+    assert has_element?(view, "#metric-apps", "2")
+    refute has_element?(view, "#metric-apps", "3")
     assert has_element?(view, "#chart-runtimes", "2 registered on this server")
   end
 
@@ -548,6 +553,11 @@ defmodule CleatDeployWeb.DashboardLiveTest do
 
   test "termux paints a phone panel", %{conn: conn, scope: scope} do
     phone = termux_phone!(scope)
+
+    edge =
+      Enum.find(CleatDeploy.Servers.list_servers(scope), &(&1.id == phone.edge_server_id))
+
+    TenancyFixtures.app_fixture(scope, edge, %{name: "On CX43", slug: "on-cx43"})
     {:ok, _} = Settings.put_active_server(scope, phone.id)
     calls = start_supervised!({Agent, fn -> 0 end})
 
@@ -565,6 +575,10 @@ defmodule CleatDeployWeb.DashboardLiveTest do
     {:ok, view, html} = live(conn, ~p"/")
 
     assert has_element?(view, "#phone-stats")
+    assert has_element?(view, "#metric-apps", "0")
+    refute has_element?(view, "#metric-apps", "1")
+    refute has_element?(view, "#phone-stats", "Servers")
+    refute has_element?(view, "#phone-stats", "registered")
     assert has_element?(view, "#metric-disk", "12%")
     assert has_element?(view, "#metric-disk", "12.3 / 111.8 GB")
     assert has_element?(view, "#metric-memory", "43%")
@@ -583,7 +597,6 @@ defmodule CleatDeployWeb.DashboardLiveTest do
     refute has_element?(view, "#fleet-stats")
     refute has_element?(view, "#chart-cpu")
     refute has_element?(view, "#chart-network")
-    refute has_element?(view, "#metric-apps")
     refute html =~ "No samples yet"
     refute html =~ "CPU · 24h"
   end
