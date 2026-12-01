@@ -527,8 +527,13 @@ defmodule CleatDeployWeb.DashboardLiveTest do
     "battery_pct" => 100,
     "battery_status" => "Charging",
     "stay_on" => "7",
-    "sshd" => "run",
-    "services" => [%{"name" => "sshd", "state" => "run"}],
+    "sshd" => "down",
+    "services" => [
+      %{"name" => "cleat-hop", "state" => "run"},
+      %{"name" => "redis", "state" => "run"},
+      %{"name" => "waha", "state" => "run"},
+      %{"name" => "sshd", "state" => "down"}
+    ],
     "wlan_ipv4" => "192.168.15.4",
     "disk_used_bytes" => 12_937_964 * 1024,
     "disk_total_bytes" => 117_228_792 * 1024,
@@ -541,10 +546,7 @@ defmodule CleatDeployWeb.DashboardLiveTest do
     "wlan_tx_bytes" => 158_141_213
   }
 
-  test "termux paints disk, ram and live cpu; net waits for the second tick", %{
-    conn: conn,
-    scope: scope
-  } do
+  test "termux paints a phone panel", %{conn: conn, scope: scope} do
     phone = termux_phone!(scope)
     {:ok, _} = Settings.put_active_server(scope, phone.id)
     calls = start_supervised!({Agent, fn -> 0 end})
@@ -562,31 +564,31 @@ defmodule CleatDeployWeb.DashboardLiveTest do
 
     {:ok, view, html} = live(conn, ~p"/")
 
+    assert has_element?(view, "#phone-stats")
     assert has_element?(view, "#metric-disk", "12%")
     assert has_element?(view, "#metric-disk", "12.3 / 111.8 GB")
     assert has_element?(view, "#metric-memory", "43%")
     assert has_element?(view, "#metric-memory", "2.4 / 5.4 GB")
-    assert has_element?(view, "#chart-cpu-current", "12.0%")
-    # Connected mount sends :tick_hetzner, which is the second sample (net rate).
-    assert has_element?(view, "#chart-network-current", "in ·")
-    assert has_element?(view, "#chart-network-current", "out")
-    refute has_element?(view, "#chart-network-current", "—")
-    assert html =~ "Live · 100% = 1 vCPU"
-    assert html =~ "Live in / out"
-    assert has_element?(view, "#chart-cpu", "No samples yet")
-    assert has_element?(view, "#chart-network", "No samples yet")
-    refute html =~ "From the HCloud API"
-
-    send(view.pid, :tick_live)
-    _ = :sys.get_state(view.pid)
-
-    assert has_element?(view, "#metric-disk", "12%")
-    assert has_element?(view, "#chart-cpu-current", "12.0%")
-    assert has_element?(view, "#chart-network-current", "in ·")
-    assert has_element?(view, "#chart-network-current", "out")
+    assert has_element?(view, "#metric-cpu", "12.0%")
+    assert has_element?(view, "#metric-cpu", "load × 100 · 1 vCPU")
+    assert has_element?(view, "#metric-network", "in ·")
+    assert has_element?(view, "#metric-network", "out")
+    refute has_element?(view, "#metric-network", "—")
+    assert html =~ "8 núcleos"
+    assert html =~ "111.8 GB"
+    refute html =~ "8 vCPU"
+    refute html =~ "204 GB"
+    assert has_element?(view, "#phone-sv", "waha")
+    assert has_element?(view, "#phone-sv", "run")
+    refute has_element?(view, "#fleet-stats")
+    refute has_element?(view, "#chart-cpu")
+    refute has_element?(view, "#chart-network")
+    refute has_element?(view, "#metric-apps")
+    refute html =~ "No samples yet"
+    refute html =~ "CPU · 24h"
   end
 
-  test "switching off termux drops the phone live current", %{conn: conn, scope: scope} do
+  test "switching off termux restores the Hetzner dashboard", %{conn: conn, scope: scope} do
     edge =
       TenancyFixtures.server_fixture(scope, %{
         name: "gestaobem-cx43",
@@ -594,6 +596,9 @@ defmodule CleatDeployWeb.DashboardLiveTest do
         region: "fsn1",
         host_ip: "203.0.113.40",
         aws_instance_name: "gestaobem-cx43",
+        cpu_count: 4,
+        ram_mb: 8192,
+        disk_gb: 80,
         instance_status: "running"
       })
 
@@ -629,20 +634,27 @@ defmodule CleatDeployWeb.DashboardLiveTest do
        }}
     end)
 
-    {:ok, view, _html} = live(conn, ~p"/")
-    assert has_element?(view, "#chart-cpu-current", "12.0%")
+    {:ok, view, html} = live(conn, ~p"/")
+    assert has_element?(view, "#phone-stats")
+    assert has_element?(view, "#metric-cpu", "12.0%")
+    assert html =~ "8 núcleos"
 
     view
     |> element("#active-server-form")
     |> render_change(%{"server_id" => to_string(edge.id)})
 
-    refute has_element?(view, "#chart-cpu-current", "12.0%")
-    refute render(view) =~ "Live · 100% = 1 vCPU"
+    refute has_element?(view, "#phone-stats")
+    refute has_element?(view, "#phone-sv")
+    refute render(view) =~ "12.0%"
 
     send(view.pid, :tick_hetzner)
     _ = :sys.get_state(view.pid)
 
+    html = render(view)
+    assert has_element?(view, "#chart-cpu")
     assert has_element?(view, "#chart-cpu-current", "14.0%")
+    assert html =~ "4 vCPU"
+    refute has_element?(view, "#phone-stats")
   end
 
   test "termux live tick keeps the last sample when SSH fails", %{conn: conn, scope: scope} do
@@ -659,14 +671,15 @@ defmodule CleatDeployWeb.DashboardLiveTest do
 
     {:ok, view, _html} = live(conn, ~p"/")
     assert has_element?(view, "#metric-disk", "12%")
-    assert has_element?(view, "#chart-cpu-current", "12.0%")
+    assert has_element?(view, "#metric-cpu", "12.0%")
+    assert has_element?(view, "#phone-sv", "waha")
 
     send(view.pid, :tick_live)
     _ = :sys.get_state(view.pid)
 
     assert has_element?(view, "#metric-disk", "12%")
-    assert has_element?(view, "#chart-cpu-current", "12.0%")
-    assert has_element?(view, "#chart-network-current", "—")
+    assert has_element?(view, "#metric-cpu", "12.0%")
+    assert has_element?(view, "#phone-sv", "waha")
   end
 
   test "does not show other tenant apps", %{conn: conn, scope: scope} do

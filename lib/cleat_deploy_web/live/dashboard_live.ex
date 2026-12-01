@@ -4,6 +4,10 @@ defmodule CleatDeployWeb.DashboardLive do
   alias CleatDeploy.{Servers, Settings}
   alias CleatDeploy.Servers.{HostStats, Insights, Server, Termux}
 
+  alias CleatDeployWeb.DashboardLive.Phone
+
+  import CleatDeployWeb.DashboardLive.Phone, only: [panel: 1]
+
   @live_ms 5_000
   @hetzner_ms 60_000
 
@@ -15,6 +19,7 @@ defmodule CleatDeployWeb.DashboardLive do
       |> assign(:active_tab, :dashboard)
       |> assign(:host_sample, nil)
       |> assign(:live_host?, false)
+      |> assign(:phone_services, [])
       |> assign(:resources, nil)
       |> assign(:servers, Servers.list_servers(socket.assigns.current_scope))
       # Hetzner metrics are three sequential HTTP calls. Paint first; :tick_hetzner
@@ -65,6 +70,7 @@ defmodule CleatDeployWeb.DashboardLive do
              socket
              |> assign(:live_host?, false)
              |> assign(:host_sample, nil)
+             |> assign(:phone_services, [])
              |> load_insights(metrics: false)
              |> clear_termux_resources()
              |> refresh_resources()
@@ -122,7 +128,7 @@ defmodule CleatDeployWeb.DashboardLive do
               {@insights.server.name}
             </h2>
             <p class="font-mono text-xs text-hd-muted">
-              {server_spec(@insights.server)}
+              {server_spec(@insights.server, @resources)}
             </p>
           </div>
           <span
@@ -136,7 +142,22 @@ defmodule CleatDeployWeb.DashboardLive do
           </span>
         </div>
 
-        <div id="fleet-stats" class="paas-card grid grid-cols-2 lg:grid-cols-4">
+        <.panel
+          :if={Server.termux?(@insights.server)}
+          disk_pct={usage_pct(@resources && @resources.disk)}
+          disk_hint={usage_hint(@resources && @resources.disk)}
+          mem_pct={usage_pct(@resources && @resources.memory)}
+          mem_hint={usage_hint(@resources && @resources.memory)}
+          cpu={format_cpu(@insights.cpu_now)}
+          network={format_net(@insights.net_in_now, @insights.net_out_now)}
+          services={@phone_services}
+        />
+
+        <div
+          :if={not Server.termux?(@insights.server)}
+          id="fleet-stats"
+          class="paas-card grid grid-cols-2 lg:grid-cols-4"
+        >
           <.link
             navigate={~p"/servers"}
             class="border-r border-b border-hd-border/60 p-5 transition-colors hover:bg-hd-raised/30 lg:border-b-0"
@@ -188,7 +209,7 @@ defmodule CleatDeployWeb.DashboardLive do
           </div>
         </div>
 
-        <div id="server-charts" class="space-y-3">
+        <div :if={not Server.termux?(@insights.server)} id="server-charts" class="space-y-3">
           <div class="grid gap-3 lg:grid-cols-3">
             <div class="lg:col-span-2">
               <.area_chart
@@ -237,29 +258,7 @@ defmodule CleatDeployWeb.DashboardLive do
     """
   end
 
-  defp server_spec(server) do
-    parts =
-      [
-        server.bundle_name,
-        cpu_label(server.cpu_count),
-        ram_label(server.ram_mb),
-        disk_label(server.disk_gb),
-        server.region
-      ]
-      |> Enum.reject(&is_nil/1)
-
-    if parts == [], do: server.host_ip || "—", else: Enum.join(parts, " · ")
-  end
-
-  defp cpu_label(n) when is_integer(n) and n > 0, do: "#{n} vCPU"
-  defp cpu_label(_), do: nil
-
-  defp ram_label(mb) when is_integer(mb) and mb >= 1024, do: "#{div(mb, 1024)} GB RAM"
-  defp ram_label(mb) when is_integer(mb) and mb > 0, do: "#{mb} MB RAM"
-  defp ram_label(_), do: nil
-
-  defp disk_label(gb) when is_integer(gb) and gb > 0, do: "#{gb} GB disk"
-  defp disk_label(_), do: nil
+  defp server_spec(server, resources), do: Phone.spec(server, resources)
 
   defp status_class("running"), do: "text-hd-green"
   defp status_class("missing"), do: "text-hd-red"
@@ -346,11 +345,12 @@ defmodule CleatDeployWeb.DashboardLive do
 
   defp arm_termux(socket, server) do
     case Termux.sample(server) do
-      {:ok, %{resources: resources, live: live}} ->
+      {:ok, %{resources: resources, live: live, services: services}} ->
         socket
         |> assign(:resources, resources)
         |> assign(:host_sample, live)
         |> assign(:live_host?, true)
+        |> assign(:phone_services, Phone.services(services, server))
         |> assign(
           :insights,
           put_live(socket.assigns.insights, %{
@@ -361,7 +361,9 @@ defmodule CleatDeployWeb.DashboardLive do
         )
 
       _ ->
-        assign(socket, live_host?: false)
+        socket
+        |> assign(:live_host?, false)
+        |> assign(:phone_services, Phone.services([], server))
     end
   end
 
@@ -396,12 +398,13 @@ defmodule CleatDeployWeb.DashboardLive do
 
   defp apply_termux_live(socket, server, prev) do
     case Termux.sample(server) do
-      {:ok, %{resources: resources, live: now}} ->
+      {:ok, %{resources: resources, live: now, services: services}} ->
         stats = Termux.diff_live(prev, now)
 
         socket
         |> assign(:resources, resources)
         |> assign(:host_sample, now)
+        |> assign(:phone_services, Phone.services(services, server))
         |> assign(:insights, put_live(socket.assigns.insights, stats))
 
       _ ->
