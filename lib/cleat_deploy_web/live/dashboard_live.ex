@@ -2,7 +2,7 @@ defmodule CleatDeployWeb.DashboardLive do
   use CleatDeployWeb, :live_view
 
   alias CleatDeploy.{Servers, Settings}
-  alias CleatDeploy.Servers.{HostStats, Insights}
+  alias CleatDeploy.Servers.{HostStats, Insights, Server, Termux}
 
   @live_ms 5_000
   @hetzner_ms 60_000
@@ -15,6 +15,7 @@ defmodule CleatDeployWeb.DashboardLive do
       |> assign(:active_tab, :dashboard)
       |> assign(:host_sample, nil)
       |> assign(:live_host?, false)
+      |> assign(:resources, nil)
       |> assign(:servers, Servers.list_servers(socket.assigns.current_scope))
       # Hetzner metrics are three sequential HTTP calls. Paint first; :tick_hetzner
       # fills the 24h charts after the socket connects.
@@ -62,7 +63,10 @@ defmodule CleatDeployWeb.DashboardLive do
 
             {:noreply,
              socket
+             |> assign(:live_host?, false)
+             |> assign(:host_sample, nil)
              |> load_insights(metrics: false)
+             |> clear_termux_resources()
              |> refresh_resources()
              |> arm_live()}
 
@@ -266,13 +270,45 @@ defmodule CleatDeployWeb.DashboardLive do
   defp status_dot(_), do: "bg-hd-muted/50"
 
   defp load_insights(socket, opts) do
-    assign(socket, :insights, Insights.snapshot(socket.assigns.current_scope, opts))
+    snapshot = Insights.snapshot(socket.assigns.current_scope, opts)
+
+    assign(
+      socket,
+      :insights,
+      keep_live(snapshot, socket.assigns[:insights], socket.assigns.live_host?)
+    )
   end
 
+  defp keep_live(snapshot, prev, true) when is_map(prev) do
+    %{
+      snapshot
+      | cpu_now: prev.cpu_now,
+        net_in_now: prev.net_in_now,
+        net_out_now: prev.net_out_now
+    }
+  end
+
+  defp keep_live(snapshot, _prev, _), do: snapshot
+
   # Disk/memory of the host the panel runs on; nil when the primary server is
-  # remote (the counters come from the local /proc and df).
+  # remote (the counters come from the local /proc and df). Termux disk/RAM
+  # come from arm_live / apply_live so a Hetzner tick cannot wipe the last sample.
   defp refresh_resources(socket) do
-    assign(socket, :resources, resources_for(socket.assigns.insights.server))
+    server = socket.assigns.insights.server
+
+    if Server.termux?(server) do
+      socket
+    else
+      assign(socket, :resources, resources_for(server))
+    end
+  end
+
+  defp clear_termux_resources(socket) do
+    if Server.termux?(socket.assigns.insights.server) do
+      assign(socket, :resources, nil)
+    else
+      socket
+    end
   end
 
   defp resources_for(nil), do: nil
@@ -294,19 +330,55 @@ defmodule CleatDeployWeb.DashboardLive do
   defp arm_live(socket) do
     server = socket.assigns.insights.server
 
-    if HostStats.local?(server) do
-      case HostStats.sample() do
-        {:ok, sample} -> assign(socket, host_sample: sample, live_host?: true)
-        _ -> assign(socket, live_host?: false)
-      end
-    else
-      assign(socket, live_host?: false)
+    cond do
+      Server.termux?(server) -> arm_termux(socket, server)
+      HostStats.local?(server) -> arm_host(socket)
+      true -> assign(socket, live_host?: false)
+    end
+  end
+
+  defp arm_host(socket) do
+    case HostStats.sample() do
+      {:ok, sample} -> assign(socket, host_sample: sample, live_host?: true)
+      _ -> assign(socket, live_host?: false)
+    end
+  end
+
+  defp arm_termux(socket, server) do
+    case Termux.sample(server) do
+      {:ok, %{resources: resources, live: live}} ->
+        socket
+        |> assign(:resources, resources)
+        |> assign(:host_sample, live)
+        |> assign(:live_host?, true)
+        |> assign(
+          :insights,
+          put_live(socket.assigns.insights, %{
+            cpu_pct: live.cpu_pct,
+            net_in: nil,
+            net_out: nil
+          })
+        )
+
+      _ ->
+        assign(socket, live_host?: false)
     end
   end
 
   defp apply_live(%{assigns: %{live_host?: true, host_sample: prev}} = socket)
        when is_map(prev) do
     server = socket.assigns.insights.server
+
+    if Server.termux?(server) do
+      apply_termux_live(socket, server, prev)
+    else
+      apply_host_live(socket, server, prev)
+    end
+  end
+
+  defp apply_live(socket), do: socket
+
+  defp apply_host_live(socket, server, prev) do
     cores = cores(server)
 
     case HostStats.sample() do
@@ -322,7 +394,20 @@ defmodule CleatDeployWeb.DashboardLive do
     end
   end
 
-  defp apply_live(socket), do: socket
+  defp apply_termux_live(socket, server, prev) do
+    case Termux.sample(server) do
+      {:ok, %{resources: resources, live: now}} ->
+        stats = Termux.diff_live(prev, now)
+
+        socket
+        |> assign(:resources, resources)
+        |> assign(:host_sample, now)
+        |> assign(:insights, put_live(socket.assigns.insights, stats))
+
+      _ ->
+        socket
+    end
+  end
 
   defp put_live(insights, stats) do
     %{

@@ -516,6 +516,159 @@ defmodule CleatDeployWeb.DashboardLiveTest do
     refute html =~ "No pageviews yet"
   end
 
+  @termux_live_payload %{
+    "model" => "SM-G9650",
+    "android" => "10",
+    "hardware" => "qcom",
+    "cpu_count" => 8,
+    "knox_locked" => true,
+    "ram_mb" => 5724,
+    "disk_free_gb" => 102,
+    "battery_pct" => 100,
+    "battery_status" => "Charging",
+    "stay_on" => "7",
+    "sshd" => "run",
+    "services" => [%{"name" => "sshd", "state" => "run"}],
+    "wlan_ipv4" => "192.168.15.4",
+    "disk_used_bytes" => 12_937_964 * 1024,
+    "disk_total_bytes" => 117_228_792 * 1024,
+    "disk_pct" => 12,
+    "mem_used_bytes" => 2_476_796 * 1024,
+    "mem_total_bytes" => 5_713_076 * 1024,
+    "mem_pct" => 43,
+    "load1" => 0.12,
+    "wlan_rx_bytes" => 2_275_587_173,
+    "wlan_tx_bytes" => 158_141_213
+  }
+
+  test "termux paints disk, ram and live cpu; net waits for the second tick", %{
+    conn: conn,
+    scope: scope
+  } do
+    phone = termux_phone!(scope)
+    {:ok, _} = Settings.put_active_server(scope, phone.id)
+    calls = start_supervised!({Agent, fn -> 0 end})
+
+    stub_termux_runner(fn _server, argv ->
+      assert argv == ["bash", "-lc", "~/cleat/host-status.sh"]
+      n = Agent.get_and_update(calls, fn i -> {i, i + 1} end)
+
+      {:ok,
+       Jason.encode!(%{
+         @termux_live_payload
+         | "wlan_rx_bytes" => @termux_live_payload["wlan_rx_bytes"] + n * 5_000
+       })}
+    end)
+
+    {:ok, view, html} = live(conn, ~p"/")
+
+    assert has_element?(view, "#metric-disk", "12%")
+    assert has_element?(view, "#metric-disk", "12.3 / 111.8 GB")
+    assert has_element?(view, "#metric-memory", "43%")
+    assert has_element?(view, "#metric-memory", "2.4 / 5.4 GB")
+    assert has_element?(view, "#chart-cpu-current", "12.0%")
+    # Connected mount sends :tick_hetzner, which is the second sample (net rate).
+    assert has_element?(view, "#chart-network-current", "in ·")
+    assert has_element?(view, "#chart-network-current", "out")
+    refute has_element?(view, "#chart-network-current", "—")
+    assert html =~ "Live · 100% = 1 vCPU"
+    assert html =~ "Live in / out"
+    assert has_element?(view, "#chart-cpu", "No samples yet")
+    assert has_element?(view, "#chart-network", "No samples yet")
+    refute html =~ "From the HCloud API"
+
+    send(view.pid, :tick_live)
+    _ = :sys.get_state(view.pid)
+
+    assert has_element?(view, "#metric-disk", "12%")
+    assert has_element?(view, "#chart-cpu-current", "12.0%")
+    assert has_element?(view, "#chart-network-current", "in ·")
+    assert has_element?(view, "#chart-network-current", "out")
+  end
+
+  test "switching off termux drops the phone live current", %{conn: conn, scope: scope} do
+    edge =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "gestaobem-cx43",
+        provider: "hetzner",
+        region: "fsn1",
+        host_ip: "203.0.113.40",
+        aws_instance_name: "gestaobem-cx43",
+        instance_status: "running"
+      })
+
+    phone =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "gestaobem-s9",
+        host_ip: "127.0.0.1",
+        ssh_user: "u0_a255",
+        region: "puppe",
+        provider: "termux",
+        ssh_port: 22022,
+        deploy_mode: "dedicated",
+        edge_server_id: edge.id,
+        bundle_name: "SM-G9650",
+        cpu_count: 8,
+        ram_mb: 5579,
+        disk_gb: 102,
+        instance_status: "running"
+      })
+
+    {:ok, _} = Settings.put_active_server(scope, phone.id)
+
+    stub_termux_runner(fn _server, _argv ->
+      {:ok, Jason.encode!(@termux_live_payload)}
+    end)
+
+    stub(HetznerMock, :get_metrics, fn "fsn1", "gestaobem-cx43", _start, _end ->
+      {:ok,
+       %{
+         cpu: [%{t: 1, v: 8.0}, %{t: 2, v: 14.0}],
+         network_in: [%{t: 1, v: 1_000.0}, %{t: 2, v: 1_500.0}],
+         network_out: [%{t: 1, v: 500.0}, %{t: 2, v: 600.0}]
+       }}
+    end)
+
+    {:ok, view, _html} = live(conn, ~p"/")
+    assert has_element?(view, "#chart-cpu-current", "12.0%")
+
+    view
+    |> element("#active-server-form")
+    |> render_change(%{"server_id" => to_string(edge.id)})
+
+    refute has_element?(view, "#chart-cpu-current", "12.0%")
+    refute render(view) =~ "Live · 100% = 1 vCPU"
+
+    send(view.pid, :tick_hetzner)
+    _ = :sys.get_state(view.pid)
+
+    assert has_element?(view, "#chart-cpu-current", "14.0%")
+  end
+
+  test "termux live tick keeps the last sample when SSH fails", %{conn: conn, scope: scope} do
+    phone = termux_phone!(scope)
+    {:ok, _} = Settings.put_active_server(scope, phone.id)
+    calls = start_supervised!({Agent, fn -> :ok end})
+
+    stub_termux_runner(fn _server, _argv ->
+      Agent.get_and_update(calls, fn
+        :ok -> {{:ok, Jason.encode!(@termux_live_payload)}, :fail}
+        :fail -> {{:error, :econnrefused}, :fail}
+      end)
+    end)
+
+    {:ok, view, _html} = live(conn, ~p"/")
+    assert has_element?(view, "#metric-disk", "12%")
+    assert has_element?(view, "#chart-cpu-current", "12.0%")
+
+    send(view.pid, :tick_live)
+    _ = :sys.get_state(view.pid)
+
+    assert has_element?(view, "#metric-disk", "12%")
+    assert has_element?(view, "#chart-cpu-current", "12.0%")
+    assert has_element?(view, "#chart-network-current", "—")
+  end
+
   test "does not show other tenant apps", %{conn: conn, scope: scope} do
     other = TenancyFixtures.scope_fixture()
     server = TenancyFixtures.server_fixture(other)
@@ -536,5 +689,45 @@ defmodule CleatDeployWeb.DashboardLiveTest do
     {:ok, regex} = Regex.compile(~s/id="#{id}"[^>]*data-points="([^"]+)"/)
     [_, encoded] = Regex.run(regex, html)
     encoded |> String.replace("&quot;", "\"") |> Jason.decode!()
+  end
+
+  defp termux_phone!(scope) do
+    edge =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "gestaobem-cx43-edge",
+        provider: "hetzner",
+        region: "fsn1",
+        host_ip: "203.0.113.40",
+        instance_status: "running"
+      })
+
+    TenancyFixtures.server_fixture(scope, %{
+      name: "gestaobem-s9",
+      host_ip: "127.0.0.1",
+      ssh_user: "u0_a255",
+      region: "puppe",
+      provider: "termux",
+      ssh_port: 22022,
+      deploy_mode: "dedicated",
+      edge_server_id: edge.id,
+      bundle_name: "SM-G9650",
+      cpu_count: 8,
+      ram_mb: 5579,
+      disk_gb: 102,
+      instance_status: "running"
+    })
+  end
+
+  defp stub_termux_runner(runner) when is_function(runner, 2) do
+    previous = Application.get_env(:cleat_deploy, :termux_runner)
+    Application.put_env(:cleat_deploy, :termux_runner, runner)
+
+    on_exit(fn ->
+      if previous do
+        Application.put_env(:cleat_deploy, :termux_runner, previous)
+      else
+        Application.delete_env(:cleat_deploy, :termux_runner)
+      end
+    end)
   end
 end

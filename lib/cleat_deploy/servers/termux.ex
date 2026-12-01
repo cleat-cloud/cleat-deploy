@@ -47,6 +47,88 @@ defmodule CleatDeploy.Servers.Termux do
 
   def parse_ficha(_), do: {:error, :invalid_ficha}
 
+  def parse_resources(stdout) when is_binary(stdout) do
+    with {:ok, map} <- decode_map(stdout),
+         used when is_integer(used) <- map["disk_used_bytes"],
+         total when is_integer(total) <- map["disk_total_bytes"],
+         disk_pct when is_number(disk_pct) <- map["disk_pct"],
+         mem_used when is_integer(mem_used) <- map["mem_used_bytes"],
+         mem_total when is_integer(mem_total) <- map["mem_total_bytes"],
+         mem_pct when is_number(mem_pct) <- map["mem_pct"] do
+      %{
+        disk: usage(used, total, disk_pct),
+        memory: usage(mem_used, mem_total, mem_pct)
+      }
+    else
+      _ -> nil
+    end
+  end
+
+  def parse_resources(_), do: nil
+
+  def parse_live(stdout) when is_binary(stdout) do
+    with {:ok, map} <- decode_map(stdout),
+         load1 when is_number(load1) <- map["load1"],
+         rx when is_integer(rx) <- map["wlan_rx_bytes"],
+         tx when is_integer(tx) <- map["wlan_tx_bytes"] do
+      {:ok,
+       %{
+         cpu_pct: load1 * 100.0,
+         net: %{in: rx, out: tx},
+         at: System.monotonic_time(:millisecond)
+       }}
+    else
+      _ -> {:error, :invalid_live}
+    end
+  end
+
+  def parse_live(_), do: {:error, :invalid_live}
+
+  def diff_live(%{net: prev_net, at: prev_at}, %{cpu_pct: cpu, net: now_net, at: now_at}) do
+    dt_s = max(now_at - prev_at, 1) / 1000
+
+    %{
+      cpu_pct: cpu * 1.0,
+      net_in: bytes_per_sec(prev_net.in, now_net.in, dt_s),
+      net_out: bytes_per_sec(prev_net.out, now_net.out, dt_s)
+    }
+  end
+
+  def sample(server, runner \\ nil) do
+    run = runner || Application.get_env(:cleat_deploy, :termux_runner, &Ssh.run_on_server/2)
+
+    case run.(server, ["bash", "-lc", "~/cleat/host-status.sh"]) do
+      {:ok, stdout} ->
+        with resources when is_map(resources) <- parse_resources(stdout),
+             {:ok, live} <- parse_live(stdout) do
+          {:ok, %{resources: resources, live: live}}
+        else
+          _ -> {:error, :invalid_live}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp decode_map(stdout) do
+    with {:ok, map} <- Jason.decode(json_payload(stdout)),
+         true <- is_map(map) do
+      {:ok, map}
+    else
+      _ -> {:error, :invalid_ficha}
+    end
+  end
+
+  defp usage(used, total, pct) when total > 0 and is_number(pct) do
+    %{used: used, total: total, pct: pct * 1.0}
+  end
+
+  defp usage(_used, _total, _pct), do: nil
+
+  defp bytes_per_sec(prev, now, dt_s) when now >= prev and dt_s > 0, do: (now - prev) / dt_s
+  defp bytes_per_sec(_, _, _), do: 0.0
+
   defp json_payload(stdout) when is_binary(stdout) do
     with {from, _} <- :binary.match(stdout, "{"),
          {to, _} <- last_match(stdout, "}"),

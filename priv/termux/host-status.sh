@@ -9,6 +9,38 @@ cpu_count=$(grep -c "^processor" /proc/cpuinfo || echo 0)
 ram_kb=$(awk '/MemTotal:/ {print $2}' /proc/meminfo)
 ram_mb=$((ram_kb / 1024))
 disk_free_gb=$(df -P "$HOME" | awk 'NR==2 {printf "%d", $4/1024/1024}')
+# toybox `df -P` is 512-byte blocks; live used/total must use `df -k`.
+disk_used_bytes=null
+disk_total_bytes=null
+disk_pct=null
+disk_k=$(df -k "$HOME" | awk 'NR==2 {print $2, $3, $5}')
+if [ -n "$disk_k" ]; then
+  set -- $disk_k
+  disk_total_kb=$1
+  disk_used_kb=$2
+  disk_pct=${3%\%}
+  disk_used_bytes=$((disk_used_kb * 1024))
+  disk_total_bytes=$((disk_total_kb * 1024))
+fi
+mem_used_bytes=null
+mem_total_bytes=null
+mem_pct=null
+mem_avail_kb=$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)
+if [ -n "$ram_kb" ] && [ -n "$mem_avail_kb" ] && [ "$ram_kb" -gt 0 ]; then
+  mem_used_kb=$((ram_kb - mem_avail_kb))
+  mem_used_bytes=$((mem_used_kb * 1024))
+  mem_total_bytes=$((ram_kb * 1024))
+  mem_pct=$((mem_used_kb * 100 / ram_kb))
+fi
+load1=null
+load1_raw=$(uptime 2>/dev/null | awk -F'load average:' 'NF>1 {gsub(/ /,"",$2); split($2,a,","); print a[1]}')
+[ -n "$load1_raw" ] && load1=$load1_raw
+wlan_rx_bytes=null
+wlan_tx_bytes=null
+rx=$(cat /sys/class/net/wlan0/statistics/rx_bytes 2>/dev/null || true)
+tx=$(cat /sys/class/net/wlan0/statistics/tx_bytes 2>/dev/null || true)
+[ -n "$rx" ] && wlan_rx_bytes=$rx
+[ -n "$tx" ] && wlan_tx_bytes=$tx
 battery_pct=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null || echo)
 battery_status=$(cat /sys/class/power_supply/battery/status 2>/dev/null || echo)
 stay_on=$(settings get global stay_on_while_plugged_in 2>/dev/null || echo)
@@ -46,6 +78,9 @@ bat_st_json=null
 wlan_json=null
 [ -n "$wlan" ] && wlan_json="\"$wlan\""
 
-printf '{"model":"%s","android":"%s","hardware":"%s","cpu_count":%s,"knox_locked":%s,"ram_mb":%s,"disk_free_gb":%s,"battery_pct":%s,"battery_status":%s,"stay_on":%s,"sshd":"%s","services":%s,"wlan_ipv4":%s}\n' \
+printf '{"model":"%s","android":"%s","hardware":"%s","cpu_count":%s,"knox_locked":%s,"ram_mb":%s,"disk_free_gb":%s,"battery_pct":%s,"battery_status":%s,"stay_on":%s,"sshd":"%s","services":%s,"wlan_ipv4":%s,"disk_used_bytes":%s,"disk_total_bytes":%s,"disk_pct":%s,"mem_used_bytes":%s,"mem_total_bytes":%s,"mem_pct":%s,"load1":%s,"wlan_rx_bytes":%s,"wlan_tx_bytes":%s}\n' \
   "$model" "$android" "$hardware" "$cpu_count" "$knox_json" "$ram_mb" "$disk_free_gb" \
-  "$bat_json" "$bat_st_json" "$stay_json" "$sshd_state" "$services" "$wlan_json"
+  "$bat_json" "$bat_st_json" "$stay_json" "$sshd_state" "$services" "$wlan_json" \
+  "$disk_used_bytes" "$disk_total_bytes" "$disk_pct" \
+  "$mem_used_bytes" "$mem_total_bytes" "$mem_pct" \
+  "$load1" "$wlan_rx_bytes" "$wlan_tx_bytes"
