@@ -68,50 +68,63 @@ defmodule CleatDeploy.Deploy.Ssh.Session do
     "'" <> String.replace(value, "'", "'\\''") <> "'"
   end
 
-  def log_ssh_base(key_path, target) do
-    [
-      "-i",
-      key_path,
-      "-o",
-      "StrictHostKeyChecking=accept-new",
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "ConnectTimeout=8",
-      target
-    ]
+  def log_ssh_base(key_path, target, server \\ %{}) do
+    ssh_port_args(server) ++
+      [
+        "-i",
+        key_path,
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=8",
+        target
+      ]
   end
 
-  def ssh_base(key_path, target) do
-    [
-      "-i",
-      key_path,
-      "-o",
-      "StrictHostKeyChecking=accept-new",
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "ServerAliveInterval=30",
-      "-o",
-      "ServerAliveCountMax=120",
-      target
-    ]
+  def ssh_base(key_path, target, server \\ %{}) do
+    ssh_port_args(server) ++
+      [
+        "-i",
+        key_path,
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ServerAliveInterval=30",
+        "-o",
+        "ServerAliveCountMax=120",
+        target
+      ]
   end
 
-  def scp_base(key_path) do
-    [
-      "-i",
-      key_path,
-      "-o",
-      "StrictHostKeyChecking=accept-new",
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "ServerAliveInterval=30",
-      "-o",
-      "ServerAliveCountMax=120"
-    ]
+  def scp_base(key_path, server \\ %{}) do
+    scp_port_args(server) ++
+      [
+        "-i",
+        key_path,
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ServerAliveInterval=30",
+        "-o",
+        "ServerAliveCountMax=120"
+      ]
   end
+
+  defp ssh_port_args(%{ssh_port: port}) when is_integer(port) and port != 22,
+    do: ["-p", Integer.to_string(port)]
+
+  defp ssh_port_args(_), do: []
+
+  defp scp_port_args(%{ssh_port: port}) when is_integer(port) and port != 22,
+    do: ["-P", Integer.to_string(port)]
+
+  defp scp_port_args(_), do: []
 
   def cmd(command, args) do
     case System.cmd(command, args, stderr_to_stdout: true) do
