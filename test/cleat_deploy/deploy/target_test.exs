@@ -46,6 +46,35 @@ defmodule CleatDeploy.Deploy.TargetTest do
     assert Target.ssh_host_ip(app, server) == "10.0.0.9"
   end
 
+  test "ssh_host_ip/2 keeps the hop IP for Termux even when app DNS points at the edge", %{
+    scope: scope
+  } do
+    edge =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "cx43-ssh-host-edge",
+        provider: "hetzner",
+        region: "fsn1",
+        host_ip: "203.0.113.9"
+      })
+
+    phone =
+      TenancyFixtures.server_fixture(scope, %{
+        name: "gestaobem-s9-ssh-host",
+        provider: "termux",
+        host_ip: "127.0.0.1",
+        ssh_user: "u0_a255",
+        region: "puppe",
+        deploy_mode: "dedicated",
+        ssh_port: 22022,
+        edge_server_id: edge.id
+      })
+
+    app = TenancyFixtures.app_fixture(scope, phone, %{host: "s9-app.gestaobem.com"})
+
+    # No DnsMock expectation: resolving the app host here must not happen.
+    assert Target.ssh_host_ip(app, phone) == "127.0.0.1"
+  end
+
   test "sync_server_host_ip/2 persists when DNS IP differs and no apps conflict", %{scope: scope} do
     server = TenancyFixtures.server_fixture(scope, %{host_ip: "52.0.157.89"})
     _app = TenancyFixtures.app_fixture(scope, server, %{host: "app.gestaobem.com"})

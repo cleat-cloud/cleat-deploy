@@ -6,10 +6,17 @@ defmodule CleatDeploy.Deploy.Target do
   alias CleatDeploy.Servers
   alias CleatDeploy.Servers.Server
 
+  # Termux apps publish through the edge Caddy, so the app host's DNS resolves
+  # to the edge VM. The phone is only reachable over the reverse hop at its
+  # stored host_ip (127.0.0.1 + ssh_port), so never follow the app host there.
   def ssh_host_ip(app, server) do
-    case Dns.first_ipv4(app.host) do
-      {:ok, ip} -> ip
-      {:error, _reason} -> server.host_ip
+    if Server.termux?(server) do
+      server.host_ip
+    else
+      case Dns.first_ipv4(app.host) do
+        {:ok, ip} -> ip
+        {:error, _reason} -> server.host_ip
+      end
     end
   end
 

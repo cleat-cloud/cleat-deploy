@@ -6,14 +6,57 @@ defmodule CleatDeploy.Apps.RuntimeLogsSsh do
   alias CleatDeploy.Servers.HostStats
   alias CleatDeploy.Servers.Server
 
+  @termux_home "/data/data/com.termux/files/home"
+  @default_tail 200
+
   @impl true
   def run(subject, argv) when is_list(argv) do
     server = server_for(subject)
 
-    if local_journal?(server) do
-      run_local(argv)
-    else
-      Ssh.run(server, ssh_subject(subject, server), argv)
+    cond do
+      local_journal?(server) ->
+        run_local(argv)
+
+      Server.termux?(server) ->
+        run_termux(subject, server, argv)
+
+      true ->
+        Ssh.run(server, ssh_subject(subject, server), argv)
+    end
+  end
+
+  # Termux apps have no systemd journal: svlogd writes the app log to
+  # `$HOME/cleat/<slug>/log/current` on the phone.
+  defp run_termux(%{slug: slug} = subject, server, argv) when is_binary(slug) do
+    Ssh.run(server, ssh_subject(subject, server), termux_argv(slug, argv))
+  end
+
+  defp run_termux(_subject, _server, _argv) do
+    {:error, "Termux servers have no host journal"}
+  end
+
+  @doc """
+  Rewrites a `journalctl` argv into a `tail` of the Termux svlogd log file.
+  """
+  def termux_argv(slug, argv) when is_binary(slug) and is_list(argv) do
+    ["tail", "-n", Integer.to_string(tail_lines(argv)), termux_log_path(slug)]
+  end
+
+  defp termux_log_path(slug), do: Path.join([@termux_home, "cleat", slug, "log", "current"])
+
+  defp tail_lines(argv) do
+    argv
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.find_value(@default_tail, fn
+      ["-n", value] -> parse_tail(value)
+      _ -> nil
+    end)
+  end
+
+  defp parse_tail(value) do
+    case Integer.parse(value) do
+      {tail, ""} when tail > 0 -> tail
+      _ -> nil
     end
   end
 
