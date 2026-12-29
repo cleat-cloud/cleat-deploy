@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import hmac
 import http.client
@@ -286,7 +287,10 @@ def ignored_path(path, info):
         if not isinstance(prefix, str):
             continue
         base = prefix.strip().rstrip("/") or "/"
-        if base == "/" or path == base or path.startswith(base + "/"):
+        if "*" in base:
+            if fnmatch.fnmatchcase(path, base) or fnmatch.fnmatchcase(path, base + "/*"):
+                return True
+        elif base == "/" or path == base or path.startswith(base + "/"):
             return True
     return False
 

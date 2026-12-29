@@ -12,7 +12,7 @@ defmodule CleatDeploy.Signals.Alert do
   alias CleatDeploy.Accounts.Tenant
   alias CleatDeploy.Apps.App
 
-  @rules ~w(unavailability deploy_failed error_rate saturation ingest_stale)
+  @rules ~w(unavailability deploy_failed error_rate saturation ingest_stale analytics_broken)
   @statuses ~w(firing acked resolved)
   @channels ~w(in_app webhook)
 
