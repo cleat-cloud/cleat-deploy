@@ -139,11 +139,63 @@ defmodule CleatDeploy.Analytics.SummaryHttp do
        paths: Enum.map(list_field(row, :paths), &path_row/1),
        referrers: Enum.map(list_field(row, :referrers), &referrer_row/1),
        utm: Enum.map(list_field(row, :utm), &utm_row/1),
+       events: Enum.map(list_field(row, :events), &event_row/1),
+       funnel: Enum.map(list_field(row, :funnel), &funnel_row/1),
+       previous: previous_field(row),
+       alerts: Enum.map(list_field(row, :alerts), &alert_row/1),
        stale: false
      }}
   end
 
   defp decode_app(_body), do: {:error, :invalid_payload}
+
+  defp previous_field(row) do
+    case field(row, :previous) do
+      previous when is_map(previous) ->
+        %{pageviews: int_field(previous, :pageviews), uniques: int_field(previous, :uniques)}
+
+      _ ->
+        %{pageviews: 0, uniques: 0}
+    end
+  end
+
+  defp event_row(row) when is_map(row) do
+    %{name: string_field(row, :name), count: int_field(row, :count)}
+  end
+
+  defp event_row(_row), do: %{name: "", count: 0}
+
+  defp funnel_row(row) when is_map(row) do
+    %{
+      referrer: string_field(row, :referrer),
+      source: string_field(row, :source),
+      medium: string_field(row, :medium),
+      campaign: string_field(row, :campaign),
+      visits: int_field(row, :visits),
+      signup_started: int_field(row, :signup_started),
+      signup_completed: int_field(row, :signup_completed),
+      signup_failed: int_field(row, :signup_failed)
+    }
+  end
+
+  defp funnel_row(_row) do
+    %{
+      referrer: "",
+      source: "",
+      medium: "",
+      campaign: "",
+      visits: 0,
+      signup_started: 0,
+      signup_completed: 0,
+      signup_failed: 0
+    }
+  end
+
+  defp alert_row(row) when is_map(row) do
+    %{rule: string_field(row, :rule), count: int_field(row, :count)}
+  end
+
+  defp alert_row(_row), do: %{rule: "", count: 0}
 
   defp series_row(row) when is_map(row) do
     %{t: string_field(row, :t), pageviews: int_field(row, :pageviews)}

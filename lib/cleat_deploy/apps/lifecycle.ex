@@ -135,6 +135,21 @@ defmodule CleatDeploy.Apps.Lifecycle do
 
   def set_analytics_inject(%Scope{}, %App{}, _), do: {:error, :unauthorized}
 
+  def set_analytics_ignore_prefixes(
+        %Scope{tenant: tenant} = scope,
+        %App{tenant_id: tenant_id} = app,
+        value
+      )
+      when tenant_id == tenant.id and is_binary(value) do
+    with :ok <- Policy.authorize_write(scope) do
+      app
+      |> App.analytics_prefixes_changeset(%{analytics_ignore_prefixes: value})
+      |> Repo.update()
+    end
+  end
+
+  def set_analytics_ignore_prefixes(%Scope{}, %App{}, _), do: {:error, :unauthorized}
+
   # Changing the runtime re-derives the systemd unit. The old unit keeps running
   # the previous process (and holding the port), so a later deploy of the new
   # unit can never bind and hits the restart limit. Remove it and its extra

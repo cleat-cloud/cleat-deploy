@@ -30,6 +30,7 @@ defmodule CleatDeploy.Apps.App do
     field :trace_sample_rate, :float, default: 0.0
     field :exception_sample_rate, :float, default: 0.0
     field :analytics_inject, :boolean, default: false
+    field :analytics_ignore_prefixes, :string, default: ""
 
     belongs_to :tenant, Tenant
     belongs_to :server, Server
@@ -109,6 +110,37 @@ defmodule CleatDeploy.Apps.App do
     |> cast(attrs, [:analytics_inject])
     |> validate_required([:analytics_inject])
   end
+
+  def analytics_prefixes_changeset(app, attrs) do
+    app
+    |> cast(attrs, [:analytics_ignore_prefixes])
+    |> update_change(:analytics_ignore_prefixes, &normalize_ignore_prefixes/1)
+  end
+
+  def normalize_ignore_prefixes(value) when is_binary(value) do
+    value
+    |> String.split(~r/[\s,]+/, trim: true)
+    |> Enum.map(&normalize_prefix/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+    |> Enum.join(",")
+  end
+
+  def normalize_ignore_prefixes(_), do: ""
+
+  defp normalize_prefix(prefix) do
+    prefix = String.trim(prefix)
+    prefix = if String.starts_with?(prefix, "/"), do: prefix, else: "/" <> prefix
+    if prefix == "/", do: "/", else: String.trim_trailing(prefix, "/")
+  end
+
+  def ignore_prefixes(value) when is_binary(value) do
+    value
+    |> normalize_ignore_prefixes()
+    |> String.split(",", trim: true)
+  end
+
+  def ignore_prefixes(_), do: []
 
   defp put_analytics_inject_default(%Ecto.Changeset{} = changeset) do
     if Map.has_key?(changeset.params || %{}, "analytics_inject") do

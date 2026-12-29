@@ -36,6 +36,10 @@ defmodule CleatDeploy.Analytics do
       paths: [],
       referrers: [],
       utm: [],
+      events: [],
+      funnel: [],
+      previous: %{pageviews: 0, uniques: 0},
+      alerts: [],
       stale: stale
     }
   end
@@ -68,10 +72,27 @@ defmodule CleatDeploy.Analytics do
 
       host ->
         case Summary.app(app.server, host, range) do
-          {:ok, map} when is_map(map) -> Map.put_new(map, :stale, false)
+          {:ok, map} when is_map(map) -> normalize_summary(map)
           _ -> empty_summary(true)
         end
     end
+  end
+
+  defp normalize_summary(map) do
+    defaults = empty_summary(false)
+
+    defaults
+    |> Map.merge(map)
+    |> Map.put_new(:stale, false)
+    |> normalize_previous(defaults.previous)
+  end
+
+  defp normalize_previous(summary, default) do
+    summary
+    |> Map.put(:previous, Map.merge(default, Map.get(summary, :previous) || %{}))
+    |> Map.update(:events, [], &List.wrap/1)
+    |> Map.update(:funnel, [], &List.wrap/1)
+    |> Map.update(:alerts, [], &List.wrap/1)
   end
 
   defp normalize_host(host) when is_binary(host) do
