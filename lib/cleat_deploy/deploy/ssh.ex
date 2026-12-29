@@ -308,22 +308,22 @@ defmodule CleatDeploy.Deploy.Ssh do
         Static.remote_build_script(server, app, config, sha, remote_tar, manifest)
 
       manifest.runtime == "node" ->
-        Node.remote_build_script(server, app, config, sha, remote_tar, manifest)
+        Node.remote_build_script(server, app, config, sha, remote_tar, manifest, runtime)
 
       manifest.runtime == "rails" or Runtime.kind(work_dir, app) == :rails ->
-        Rails.remote_build_script(server, app, config, sha, remote_tar, manifest)
+        Rails.remote_build_script(server, app, config, sha, remote_tar, manifest, runtime)
 
       manifest.runtime == "rust" or Runtime.kind(work_dir, app) == :rust ->
-        Rust.remote_build_script(server, app, config, sha, remote_tar, manifest)
+        Rust.remote_build_script(server, app, config, sha, remote_tar, manifest, runtime)
 
       manifest.runtime == "gleam" or Runtime.kind(work_dir, app) == :gleam ->
-        Gleam.remote_build_script(server, app, config, sha, remote_tar, manifest)
+        Gleam.remote_build_script(server, app, config, sha, remote_tar, manifest, runtime)
 
       manifest.runtime == "python" or Runtime.kind(work_dir, app) == :python ->
-        Python.remote_build_script(server, app, config, sha, remote_tar, manifest)
+        Python.remote_build_script(server, app, config, sha, remote_tar, manifest, runtime)
 
       Runtime.kind(work_dir, app) == :golang or manifest.runtime == "golang" ->
-        Golang.remote_build_script(server, app, config, sha, remote_tar, manifest)
+        Golang.remote_build_script(server, app, config, sha, remote_tar, manifest, runtime)
 
       true ->
         Phoenix.phoenix_remote_build_script(

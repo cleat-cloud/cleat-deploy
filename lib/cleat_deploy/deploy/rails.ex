@@ -20,6 +20,7 @@ defmodule CleatDeploy.Deploy.Rails do
 
   alias CleatDeploy.Apps.App
   alias CleatDeploy.Deploy.AppManifest
+  alias CleatDeploy.Deploy.RuntimePackages
   alias CleatDeploy.Deploy.ServerProvision
   alias CleatDeploy.Deploy.Ssh
   alias CleatDeploy.Deploy.Ssh.CpuLimit
@@ -33,13 +34,18 @@ defmodule CleatDeploy.Deploy.Rails do
         config,
         sha,
         remote_tar,
-        %AppManifest{} = manifest
+        %AppManifest{} = manifest,
+        runtime \\ nil
       ) do
+    runtime = runtime || RuntimePackages.resolve(app)
+
     """
     set -euo pipefail
 
     log() { printf '==> %s\\n' "$*"; }
     #{CpuLimit.snippet()}
+
+    #{RuntimePackages.install_script(runtime)}
 
     if ! swapon --show | grep -q /swapfile; then
       sudo fallocate -l 2G /swapfile || true

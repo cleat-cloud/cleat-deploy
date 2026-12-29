@@ -35,6 +35,23 @@ defmodule CleatDeploy.Deploy.RuntimePackagesTest do
     File.rm_rf!(tmp)
   end
 
+  test "install_script is empty without packages or post-install steps" do
+    assert RuntimePackages.install_script(%{packages: [], post_install: []}) == ""
+    assert RuntimePackages.install_script(nil) == ""
+  end
+
+  test "install_script renders apt install before post-install steps" do
+    script =
+      RuntimePackages.install_script(%{
+        packages: ["libreoffice-calc", "python3.12-venv"],
+        post_install: ["echo post-install"]
+      })
+
+    assert script =~ "Installing runtime packages: libreoffice-calc python3.12-venv"
+    assert script =~ "apt-get install -y libreoffice-calc python3.12-venv"
+    assert :binary.match(script, "apt-get install") < :binary.match(script, "echo post-install")
+  end
+
   test "unknown slug with no manifest returns empty packages" do
     app = %App{slug: "trip-planner", runtime_apt_packages: []}
     assert %{packages: []} = RuntimePackages.resolve(app, nil)

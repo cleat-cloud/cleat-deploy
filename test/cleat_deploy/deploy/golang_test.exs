@@ -128,6 +128,50 @@ defmodule CleatDeploy.Deploy.GolangTest do
     refute worker_block =~ "http://127.0.0.1:4020/"
   end
 
+  test "golang remote build installs runtime apt packages and runs post-install", %{
+    app: app,
+    config: config,
+    server: server
+  } do
+    manifest = %{AppManifest.resolve(nil, app) | runtime: "golang"}
+
+    runtime = %{
+      packages: ["libreoffice-calc", "python3.12-venv"],
+      post_install: ["echo prepare-env"]
+    }
+
+    script =
+      Golang.remote_build_script(
+        server,
+        app,
+        config,
+        "abc1234",
+        "/tmp/src.tar.gz",
+        manifest,
+        runtime
+      )
+
+    assert script =~ "Installing runtime packages: libreoffice-calc python3.12-venv"
+    assert script =~ "apt-get install -y libreoffice-calc python3.12-venv"
+    assert script =~ "echo prepare-env"
+    assert occurrence(script, "Installing runtime packages") < occurrence(script, "Installing Go")
+    assert occurrence(script, "echo prepare-env") < occurrence(script, "Installing Go")
+  end
+
+  test "golang remote build resolves app runtime_apt_packages on its own", %{
+    app: app,
+    config: config,
+    server: server
+  } do
+    app = %{app | runtime_apt_packages: ["jq", "python3.12-venv"]}
+    manifest = %{AppManifest.resolve(nil, app) | runtime: "golang"}
+
+    script =
+      Golang.remote_build_script(server, app, config, "abc1234", "/tmp/src.tar.gz", manifest)
+
+    assert script =~ "apt-get install -y jq python3.12-venv"
+  end
+
   test "release command runs after publishing and before the units restart", %{
     app: app,
     config: config,
