@@ -48,6 +48,57 @@ defmodule CleatDeployWeb.AppLive.AnalyticsTest do
     Application.delete_env(:cleat_deploy, :analytics_app_stub)
   end
 
+  test "shows the collection broken banner when log has traffic and pageviews are zero", %{
+    conn: conn,
+    scope: scope,
+    server: server
+  } do
+    app = TenancyFixtures.app_fixture(scope, server, %{runtime: "phoenix", slug: "nfe-health"})
+
+    path =
+      Path.join(
+        System.tmp_dir!(),
+        "cleat-analytics-health-#{System.unique_integer([:positive])}.log"
+      )
+
+    File.write!(
+      path,
+      Jason.encode!(%{
+        ts: System.os_time(:second),
+        request: %{host: app.host, method: "GET", uri: "/"}
+      }) <> "\n"
+    )
+
+    previous = Application.get_env(:cleat_deploy, :caddy_access_log_path)
+    Application.put_env(:cleat_deploy, :caddy_access_log_path, path)
+
+    Application.put_env(:cleat_deploy, :analytics_app_stub, %{
+      pageviews: 0,
+      uniques: 0,
+      series: [],
+      paths: [],
+      referrers: [],
+      utm: [],
+      stale: false
+    })
+
+    on_exit(fn ->
+      File.rm(path)
+      Application.delete_env(:cleat_deploy, :analytics_app_stub)
+
+      if previous do
+        Application.put_env(:cleat_deploy, :caddy_access_log_path, previous)
+      else
+        Application.delete_env(:cleat_deploy, :caddy_access_log_path)
+      end
+    end)
+
+    {:ok, view, html} = live(conn, ~p"/apps/#{app.id}?tab=analytics")
+
+    assert has_element?(view, "#analytics-collection-broken")
+    assert html =~ "Coleta quebrada"
+  end
+
   test "toggle persists analytics_inject", %{conn: conn, scope: scope, server: server} do
     app = TenancyFixtures.app_fixture(scope, server, %{runtime: "static", slug: "memo-t"})
     {:ok, view, _} = live(conn, ~p"/apps/#{app.id}?tab=analytics")

@@ -17,7 +17,7 @@ defmodule CleatDeploy.Workers.SignalsAlertWorker do
     Tenant
     |> Repo.all()
     |> Enum.each(fn tenant ->
-      Signals.evaluate_alerts(%Scope{tenant: tenant, role: "owner"})
+      Signals.evaluate_alerts(%Scope{tenant: tenant, role: "owner"}, analytics_health_cache: true)
     end)
 
     :ok

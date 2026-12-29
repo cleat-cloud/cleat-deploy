@@ -306,7 +306,12 @@ defmodule CleatDeploy.Signals do
     now = Keyword.get(opts, :now, DateTime.utc_now(:second))
     rows = health_overview(scope, opts)
     open = open_alerts(scope.tenant.id)
-    desired = desired_alerts(rows) |> put_ingest_stale(rows)
+
+    desired =
+      desired_alerts(rows)
+      |> put_ingest_stale(rows)
+      |> put_analytics_broken(scope, opts)
+
     desired_keys = MapSet.new(Map.keys(desired))
 
     opened =
@@ -330,6 +335,19 @@ defmodule CleatDeploy.Signals do
 
     if ingest && ingest.stale && Enum.any?(rows, &(&1.runtime != "static")) do
       Map.put(desired, {nil, "ingest_stale"}, %{ingest: ingest})
+    else
+      desired
+    end
+  end
+
+  defp put_analytics_broken(desired, scope, opts) do
+    if Keyword.get(opts, :analytics_health, true) do
+      CleatDeploy.Analytics.Health.broken(scope,
+        cache: Keyword.get(opts, :analytics_health_cache, false)
+      )
+      |> Enum.reduce(desired, fn row, acc ->
+        Map.put(acc, {row.app_id, "analytics_broken"}, Map.put(row, :preceding_release, nil))
+      end)
     else
       desired
     end
@@ -432,6 +450,11 @@ defmodule CleatDeploy.Signals do
   defp alert_message("deploy_failed", row), do: "Deploy falhou em #{row.slug}"
   defp alert_message("error_rate", row), do: "Taxa de erro subiu em #{row.slug}"
   defp alert_message("saturation", row), do: "Saturação em #{row.slug}"
+
+  defp alert_message("analytics_broken", row),
+    do:
+      "Coleta de analytics quebrada em #{row.slug}: #{row.requests} requests no log e 0 pageviews em 24h"
+
   defp alert_message("ingest_stale", %{ingest: ingest}), do: ingest_message(ingest)
   defp alert_message(_rule, row), do: "Alerta em #{row.slug}"
 

@@ -87,6 +87,18 @@ defmodule CleatDeployWeb.AppLive.Show.AnalyticsTab do
 
       <div :if={@app.analytics_inject && @analytics_summary} class="space-y-6">
         <div
+          :if={@analytics_broken?}
+          id="analytics-collection-broken"
+          class="space-y-1 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-hd-text"
+        >
+          <p class="font-medium">Coleta quebrada</p>
+          <p>
+            Há tráfego no access log nas últimas 24h, mas o sidecar registrou 0 pageviews.
+            Verifique a injeção do script e o proxy do sidecar.
+          </p>
+        </div>
+
+        <div
           :if={@analytics_summary.alerts != []}
           id="analytics-alerts"
           class="space-y-1 rounded-lg border border-hd-orange/40 bg-hd-orange/10 px-4 py-3 text-xs text-hd-text"

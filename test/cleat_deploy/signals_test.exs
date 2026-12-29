@@ -298,6 +298,40 @@ defmodule CleatDeploy.SignalsTest do
       assert open.id == alert.id
     end
 
+    test "opens analytics_broken when access log has traffic and sidecar reports zero", ctx do
+      now = DateTime.utc_now(:second)
+
+      path =
+        Path.join(
+          System.tmp_dir!(),
+          "cleat-signals-health-#{System.unique_integer([:positive])}.log"
+        )
+
+      File.write!(
+        path,
+        Jason.encode!(%{ts: System.os_time(:second), request: %{host: ctx.app.host}}) <> "\n"
+      )
+
+      previous = Application.get_env(:cleat_deploy, :caddy_access_log_path)
+      Application.put_env(:cleat_deploy, :caddy_access_log_path, path)
+
+      on_exit(fn ->
+        File.rm(path)
+
+        if previous do
+          Application.put_env(:cleat_deploy, :caddy_access_log_path, previous)
+        else
+          Application.delete_env(:cleat_deploy, :caddy_access_log_path)
+        end
+      end)
+
+      Req.Test.stub(__MODULE__, fn conn -> Req.Test.json(conn, %{ok: true}) end)
+
+      assert {:ok, [alert]} = Signals.evaluate_alerts(ctx.scope, now: now)
+      assert alert.rule == "analytics_broken"
+      assert alert.message =~ "0 pageviews"
+    end
+
     test "acks a firing alert", ctx do
       now = DateTime.utc_now(:second)
       Req.Test.stub(__MODULE__, fn conn -> Req.Test.json(conn, %{ok: true}) end)

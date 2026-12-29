@@ -159,6 +159,9 @@ defmodule CleatDeploy.Servers.AccessCounts do
     |> Enum.take(limit)
   end
 
+  @doc "Raw 24h request counts by normalized host for a server."
+  def request_counts(server), do: host_counts(server)
+
   def for_server(_scope, nil), do: []
 
   def for_server(%Scope{tenant: tenant}, server) do

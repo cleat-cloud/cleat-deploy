@@ -6,6 +6,7 @@ defmodule CleatDeployWeb.AppLive.Show.Analytics do
 
   alias CleatDeploy.Analytics
   alias CleatDeploy.Apps
+  alias CleatDeploy.Servers.AccessCounts
 
   def assigns(socket) do
     app = socket.assigns[:app]
@@ -13,6 +14,7 @@ defmodule CleatDeployWeb.AppLive.Show.Analytics do
     socket
     |> assign(:analytics_range, "24h")
     |> assign(:analytics_summary, nil)
+    |> assign(:analytics_broken?, false)
     |> assign(:analytics_ignore_prefixes, (app && app.analytics_ignore_prefixes) || "")
   end
 
@@ -81,7 +83,16 @@ defmodule CleatDeployWeb.AppLive.Show.Analytics do
         Analytics.app_summary(app, socket.assigns.analytics_range)
       end
 
-    assign(socket, :analytics_summary, summary)
+    broken? = collection_broken?(app, summary, socket.assigns.current_scope)
+
+    socket
+    |> assign(:analytics_summary, summary)
+    |> assign(:analytics_broken?, broken?)
+  end
+
+  defp collection_broken?(app, summary, scope) do
+    app.analytics_inject and is_map(summary) and not summary.stale and summary.pageviews == 0 and
+      AccessCounts.for_app(scope, app, range: "24h", limit: 1) != []
   end
 
   defp inject_flash(true), do: "Analytics inject on. Deploy to apply Caddy."

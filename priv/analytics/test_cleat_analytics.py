@@ -103,6 +103,33 @@ class ParseTest(unittest.TestCase):
         )
         self.assertIsNotNone(row)
 
+    def test_ignored_prefix_supports_tenant_admin_glob(self):
+        hosts = {
+            "decor.gestaobem.com": {
+                "slug": "decor",
+                "upstream": "127.0.0.1:4005",
+                "ignore_prefixes": ["/t/*/admin"],
+            }
+        }
+
+        def page(path):
+            return ca.parse_event(
+                host="decor.gestaobem.com",
+                payload=json.dumps(
+                    {"n": "pageview", "u": "https://decor.gestaobem.com" + path, "r": ""}
+                ).encode(),
+                hosts=hosts,
+                salt=b"x" * 32,
+                ip="1.1.1.1",
+                ua="ua",
+                day="2026-10-01",
+            )
+
+        self.assertIsNone(page("/t/loja/admin"))
+        self.assertIsNone(page("/t/loja/admin/pedidos"))
+        self.assertIsNotNone(page("/t/loja"))
+        self.assertIsNotNone(page("/t/loja/admin-login"))
+
     def test_event_uses_first_touch_and_props(self):
         payload = json.dumps(
             {
