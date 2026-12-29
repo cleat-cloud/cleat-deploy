@@ -20,6 +20,7 @@ defmodule CleatDeploy.Deploy.Rust do
 
   alias CleatDeploy.Apps.App
   alias CleatDeploy.Deploy.AppManifest
+  alias CleatDeploy.Deploy.RuntimePackages
   alias CleatDeploy.Deploy.ServerProvision
   alias CleatDeploy.Deploy.Ssh.CpuLimit
 
@@ -31,14 +32,19 @@ defmodule CleatDeploy.Deploy.Rust do
         config,
         sha,
         remote_tar,
-        %AppManifest{} = manifest
+        %AppManifest{} = manifest,
+        runtime \\ nil
       ) do
+    runtime = runtime || RuntimePackages.resolve(app)
+
     """
     set -euo pipefail
 
     SECONDS=0
     log() { printf '==> [%3ds] %s\\n' "$SECONDS" "$*"; }
     #{CpuLimit.snippet()}
+
+    #{RuntimePackages.install_script(runtime)}
 
     if ! swapon --show | grep -q /swapfile; then
       sudo fallocate -l 4G /swapfile || true

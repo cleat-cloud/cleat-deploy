@@ -1,36 +1,17 @@
 defmodule CleatDeploy.Deploy.Ssh.Phoenix do
   @moduledoc false
 
-  alias CleatDeploy.Deploy.{AppManifest, ServerProvision}
+  alias CleatDeploy.Deploy.{AppManifest, RuntimePackages, ServerProvision}
   alias CleatDeploy.Deploy.Ssh.CpuLimit
 
   def phoenix_remote_build_script(server, app, config, sha, remote_tar, runtime, manifest) do
-    packages_install =
-      case runtime.packages do
-        [] ->
-          ""
-
-        packages ->
-          """
-          log "Installing runtime packages: #{Enum.join(packages, " ")}"
-          sudo DEBIAN_FRONTEND=noninteractive apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y #{Enum.join(packages, " ")}
-          """
-      end
-
-    post_install_script =
-      case runtime.post_install do
-        [] -> ""
-        steps -> Enum.map_join(steps, "\n", & &1) <> "\n"
-      end
-
     """
     set -euo pipefail
 
     log() { printf '==> %s\\n' "$*"; }
     #{CpuLimit.snippet()}
 
-    #{packages_install}#{post_install_script}
+    #{RuntimePackages.install_script(runtime)}
     if ! swapon --show | grep -q /swapfile; then
       sudo fallocate -l 2G /swapfile || true
       sudo chmod 600 /swapfile || true

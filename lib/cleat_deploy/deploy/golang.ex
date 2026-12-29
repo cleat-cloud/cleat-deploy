@@ -3,6 +3,7 @@ defmodule CleatDeploy.Deploy.Golang do
 
   alias CleatDeploy.Apps.App
   alias CleatDeploy.Deploy.AppManifest
+  alias CleatDeploy.Deploy.RuntimePackages
   alias CleatDeploy.Deploy.ServerProvision
   alias CleatDeploy.Deploy.Ssh.CpuLimit
 
@@ -12,8 +13,10 @@ defmodule CleatDeploy.Deploy.Golang do
         config,
         sha,
         remote_tar,
-        %AppManifest{} = manifest
+        %AppManifest{} = manifest,
+        runtime \\ nil
       ) do
+    runtime = runtime || RuntimePackages.resolve(app)
     binaries = binaries(manifest)
     worker_units = Enum.reject(binaries, &(&1 == "server"))
 
@@ -38,6 +41,8 @@ defmodule CleatDeploy.Deploy.Golang do
 
     log() { printf '==> %s\\n' "$*"; }
     #{CpuLimit.snippet()}
+
+    #{RuntimePackages.install_script(runtime)}
 
     if ! swapon --show | grep -q /swapfile; then
       sudo fallocate -l 4G /swapfile || true

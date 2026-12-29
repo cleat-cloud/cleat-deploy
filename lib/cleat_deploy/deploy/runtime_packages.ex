@@ -40,6 +40,30 @@ defmodule CleatDeploy.Deploy.RuntimePackages do
     %{packages: packages, post_install: post_install}
   end
 
+  @doc """
+  Shell snippet shared by every runtime build script: apt packages first, then
+  the repo post-install steps. Callers insert it after their `log` helper so
+  failures stop the deploy (`set -euo pipefail` is already on).
+  """
+  def install_script(%{packages: packages, post_install: steps}) do
+    packages_script(packages) <> post_install_script(steps)
+  end
+
+  def install_script(_), do: ""
+
+  defp packages_script([]), do: ""
+
+  defp packages_script(packages) do
+    """
+    log "Installing runtime packages: #{Enum.join(packages, " ")}"
+    sudo DEBIAN_FRONTEND=noninteractive apt-get update
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y #{Enum.join(packages, " ")}
+    """
+  end
+
+  defp post_install_script([]), do: ""
+  defp post_install_script(steps), do: Enum.map_join(steps, "\n", & &1) <> "\n"
+
   defp slug_packages(slug), do: Map.get(@slug_profiles, slug, %{}) |> Map.get(:packages, [])
 
   defp slug_post_install(slug),
