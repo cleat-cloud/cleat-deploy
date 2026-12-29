@@ -48,6 +48,7 @@ defmodule CleatDeploy.Deploy.Ssh.Phoenix do
     mix local.hex --force
     mix local.rebar --force
     mix deps.get --only prod
+    #{patch_tailwind_tls_depth()}
 
     log "Compiling application"
     #{CpuLimit.wrap("mix compile")}
@@ -93,6 +94,17 @@ defmodule CleatDeploy.Deploy.Ssh.Phoenix do
     fi
 
     #{ServerProvision.reload_caddy_script()}
+    """
+  end
+
+  # Tailwind 0.5.x hardcodes TLS depth: 2 when downloading its CLI from GitHub;
+  # the Let's Encrypt chain grew to 3 intermediates, so OTP fails with
+  # max_path_length_reached. Raise the depth in the fetched dep before compile.
+  defp patch_tailwind_tls_depth do
+    """
+    if [ -f deps/tailwind/lib/tailwind.ex ]; then
+      sed -i 's/depth: 2/depth: 4/' deps/tailwind/lib/tailwind.ex
+    fi
     """
   end
 

@@ -51,6 +51,9 @@ defmodule CleatDeploy.Deploy.Ssh.CpuLimitTest do
     assert script =~ "CPUQuota=150%"
     assert script =~ "cleat_cpu_limit mix compile"
     assert script =~ "cleat_cpu_limit mix release --overwrite"
+
+    assert script =~
+             "sed -i 's/depth: 2/depth: 4/' deps/tailwind/lib/tailwind.ex"
   end
 
   test "node build runs inside the CPU cap", %{scope: scope, server: server} do
