@@ -59,7 +59,17 @@ class ParseTest(unittest.TestCase):
         self.assertIn("pushState", js)
         self.assertIn("window.cleat", js)
         self.assertIn("_cleat_ft", js)
-        self.assertIn('send({n:"event"', js)
+        self.assertIn('p={n:"event",e:String(name)', js)
+        self.assertIn("send(p)", js)
+
+    def test_script_only_persists_first_touch_with_attribution_and_ttl(self):
+        js = ca.SCRIPT_JS.decode()
+        self.assertIn("var TTL=2592000000", js)
+        self.assertIn("localStorage.removeItem(K)", js)
+        self.assertIn("if(ref||u[0]||u[1]||u[2])", js)
+        self.assertIn("typeof v.t===\"number\"", js)
+        self.assertIn("h===location.hostname", js)
+        self.assertIn("if(v){p.ft=v;}", js)
 
     def test_ignored_prefix_drops_pageview(self):
         hosts = {
