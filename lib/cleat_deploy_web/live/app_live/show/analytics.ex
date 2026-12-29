@@ -8,9 +8,12 @@ defmodule CleatDeployWeb.AppLive.Show.Analytics do
   alias CleatDeploy.Apps
 
   def assigns(socket) do
+    app = socket.assigns[:app]
+
     socket
     |> assign(:analytics_range, "24h")
     |> assign(:analytics_summary, nil)
+    |> assign(:analytics_ignore_prefixes, (app && app.analytics_ignore_prefixes) || "")
   end
 
   def maybe_load(socket, :analytics, params) do
@@ -20,6 +23,28 @@ defmodule CleatDeployWeb.AppLive.Show.Analytics do
   end
 
   def maybe_load(socket, _tab, _params), do: socket
+
+  def handle_event("analytics_ignore_prefixes_changed", %{"prefixes" => value}, socket) do
+    {:noreply, assign(socket, :analytics_ignore_prefixes, value)}
+  end
+
+  def handle_event("save_analytics_ignore_prefixes", %{"prefixes" => value}, socket) do
+    app = socket.assigns.app
+
+    case Apps.set_analytics_ignore_prefixes(socket.assigns.current_scope, app, value) do
+      {:ok, updated} ->
+        updated = Apps.get_app!(socket.assigns.current_scope, updated.id)
+
+        {:noreply,
+         socket
+         |> assign(:app, updated)
+         |> assign(:analytics_ignore_prefixes, updated.analytics_ignore_prefixes)
+         |> put_flash(:info, "Analytics prefixes saved. Deploy to apply.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Could not save analytics prefixes")}
+    end
+  end
 
   def handle_event("toggle_analytics_inject", _params, socket) do
     app = socket.assigns.app

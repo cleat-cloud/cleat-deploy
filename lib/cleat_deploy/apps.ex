@@ -36,6 +36,7 @@ defmodule CleatDeploy.Apps do
   defdelegate update_app(scope, app, attrs), to: Lifecycle
   defdelegate update_app_settings(scope, app, attrs), to: Lifecycle
   defdelegate set_analytics_inject(scope, app, enabled), to: Lifecycle
+  defdelegate set_analytics_ignore_prefixes(scope, app, value), to: Lifecycle
   defdelegate record_deploy_manifest(app, summary), to: Lifecycle
   defdelegate delete_app(scope, app), to: Lifecycle
 

@@ -1,4 +1,5 @@
 import contextlib
+import gzip
 import hashlib
 import hmac
 import http.client
@@ -33,9 +34,133 @@ class ParseTest(unittest.TestCase):
         u, m, c = ca.utm_from("https://x.com/?utm_source=google&utm_medium=cpc&utm_campaign=a&foo=1")
         self.assertEqual((u, m, c), ("google", "cpc", "a"))
 
-    def test_referrer_empty_when_same_host(self):
-        self.assertEqual(ca.normalize_referrer("https://nfe.gestaobem.com/x", "nfe.gestaobem.com"), "")
+    def test_referrer_separates_direct_from_internal(self):
+        self.assertEqual(
+            ca.normalize_referrer("https://nfe.gestaobem.com/x", "nfe.gestaobem.com"),
+            "(internal)",
+        )
+        self.assertEqual(ca.normalize_referrer("", "nfe.gestaobem.com"), "")
         self.assertEqual(ca.normalize_referrer("https://google.com/q", "nfe.gestaobem.com"), "google.com")
+
+    def test_path_pattern_collapses_numeric_and_uuid_segments(self):
+        self.assertEqual(
+            ca.normalize_path_pattern("/projetos/76/dossie/unifilar"),
+            "/projetos/:id/dossie/unifilar",
+        )
+        self.assertEqual(
+            ca.normalize_path_pattern("/clientes/123e4567-e89b-12d3-a456-426614174000/edit"),
+            "/clientes/:id/edit",
+        )
+        self.assertEqual(ca.normalize_path_pattern("/"), "/")
+
+    def test_script_hooks_spa_routes_and_events(self):
+        js = ca.SCRIPT_JS.decode()
+        self.assertIn("phx:page-loading-stop", js)
+        self.assertIn("pushState", js)
+        self.assertIn("window.cleat", js)
+        self.assertIn("_cleat_ft", js)
+        self.assertIn('send({n:"event"', js)
+
+    def test_ignored_prefix_drops_pageview(self):
+        hosts = {
+            "nfe.gestaobem.com": {
+                "slug": "nfe-facil",
+                "upstream": "127.0.0.1:4033",
+                "ignore_prefixes": ["/projetos", "/admin"],
+            }
+        }
+        raw = b'{"n":"pageview","u":"https://nfe.gestaobem.com/projetos/76","r":""}'
+        row = ca.parse_event(
+            host="nfe.gestaobem.com",
+            payload=raw,
+            hosts=hosts,
+            salt=b"x" * 32,
+            ip="1.1.1.1",
+            ua="ua",
+            day="2026-10-01",
+        )
+        self.assertIsNone(row)
+        # Prefix must match whole segments: /projects-other is not /projetos.
+        raw = b'{"n":"pageview","u":"https://nfe.gestaobem.com/projetos-extra","r":""}'
+        row = ca.parse_event(
+            host="nfe.gestaobem.com",
+            payload=raw,
+            hosts=hosts,
+            salt=b"x" * 32,
+            ip="1.1.1.1",
+            ua="ua",
+            day="2026-10-01",
+        )
+        self.assertIsNotNone(row)
+
+    def test_event_uses_first_touch_and_props(self):
+        payload = json.dumps(
+            {
+                "n": "event",
+                "e": "signup_failed",
+                "p": {"status": 404},
+                "u": "https://nfe.gestaobem.com/cadastro?utm_source=later",
+                "ft": {
+                    "r": "https://www.google.com/search",
+                    "s": "news",
+                    "m": "email",
+                    "c": "launch",
+                },
+            }
+        ).encode()
+        row = ca.parse_event(
+            host="nfe.gestaobem.com",
+            payload=payload,
+            hosts=HOSTS,
+            salt=b"x" * 32,
+            ip="1.1.1.1",
+            ua="ua",
+            day="2026-10-01",
+        )
+        self.assertIsNotNone(row)
+        self.assertEqual(row["name"], "signup_failed")
+        self.assertEqual(row["referrer"], "www.google.com")
+        self.assertEqual(row["utm_source"], "news")
+        self.assertEqual(row["utm_medium"], "email")
+        self.assertEqual(row["utm_campaign"], "launch")
+        self.assertEqual(row["props"], '{"status":404}')
+        self.assertEqual(row["path"], "/cadastro")
+
+    def test_server_side_event_via_loopback_host(self):
+        payload = json.dumps(
+            {
+                "n": "event",
+                "e": "signup_completed",
+                "u": "https://nfe.gestaobem.com/welcome?utm_source=news",
+            }
+        ).encode()
+        row = ca.parse_event(
+            host="127.0.0.1:8799",
+            payload=payload,
+            hosts=HOSTS,
+            salt=b"x" * 32,
+            ip="127.0.0.1",
+            ua="python-requests",
+            day="2026-10-01",
+        )
+        self.assertIsNotNone(row)
+        self.assertEqual(row["host"], "nfe.gestaobem.com")
+        self.assertEqual(row["name"], "signup_completed")
+        self.assertEqual(row["utm_source"], "news")
+
+    def test_event_rejects_bad_name(self):
+        for bad in ("", "1bad", "with space", "a" * 80):
+            payload = json.dumps({"n": "event", "e": bad}).encode()
+            row = ca.parse_event(
+                host="nfe.gestaobem.com",
+                payload=payload,
+                hosts=HOSTS,
+                salt=b"x" * 32,
+                ip="1.1.1.1",
+                ua="ua",
+                day="2026-10-01",
+            )
+            self.assertIsNone(row, bad)
 
     def test_visitor_hash_stable(self):
         salt = b"x" * 32
@@ -194,6 +319,57 @@ class ParseTest(unittest.TestCase):
                 ).fetchone(),
                 ("g", "", "", 1),
             )
+        finally:
+            os.remove(path)
+
+    def test_rollup_events_and_funnel_90d(self):
+        fd, path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        host = "nfe.gestaobem.com"
+        now = int(datetime(2026, 12, 29, tzinfo=timezone.utc).timestamp())
+        old = now - 10 * 86400
+        try:
+            store = ca.Store(path)
+            store.insert_hit(
+                ts=old,
+                host=host,
+                path="/",
+                referrer="www.google.com",
+                utm_source="google",
+                utm_medium="cpc",
+                utm_campaign="x",
+                visitor_hash="a",
+                name="pageview",
+            )
+            for name in ("signup_started", "signup_completed"):
+                store.insert_hit(
+                    ts=old,
+                    host=host,
+                    path="/signup",
+                    referrer="www.google.com",
+                    utm_source="google",
+                    utm_medium="cpc",
+                    utm_campaign="x",
+                    visitor_hash="a",
+                    name=name,
+                )
+            store.rollup_and_prune(now_ts=now)
+            self.assertEqual(store.count_hits(), 0)
+            summary = store.app_summary(host, "90d", now)
+            self.assertEqual(
+                summary["events"],
+                [
+                    {"name": "signup_completed", "count": 1},
+                    {"name": "signup_started", "count": 1},
+                ],
+            )
+            self.assertEqual(len(summary["funnel"]), 1)
+            funnel = summary["funnel"][0]
+            self.assertEqual(funnel["referrer"], "www.google.com")
+            self.assertEqual(funnel["visits"], 1)
+            self.assertEqual(funnel["signup_started"], 1)
+            self.assertEqual(funnel["signup_completed"], 1)
+            self.assertEqual(summary["alerts"], [])
         finally:
             os.remove(path)
 
@@ -396,6 +572,14 @@ class HttpTest(unittest.TestCase):
         finally:
             conn.close()
 
+    def _post_payload(self, payload):
+        return self._request(
+            "/cleat/a",
+            method="POST",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json", "User-Agent": "ua"},
+        )[0]
+
     def test_healthz(self):
         status, _, body = self._request("/healthz", host="127.0.0.1")
         self.assertEqual(status, 200)
@@ -517,6 +701,115 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(status, 204)
         self.assertEqual(self._hit_count(), 0)
 
+    def test_summary_normalizes_paths_with_ids(self):
+        for path in ("/projetos/76/dossie", "/projetos/77/dossie"):
+            self.assertEqual(
+                self._post_payload(
+                    {"n": "pageview", "u": f"https://nfe.gestaobem.com{path}", "r": ""}
+                ),
+                204,
+            )
+        status, _, body = self._request("/v1/apps/nfe.gestaobem.com?range=24h", host="127.0.0.1")
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        self.assertEqual(
+            payload["paths"], [{"path": "/projetos/:id/dossie", "pageviews": 2}]
+        )
+
+    def test_summary_events_funnel_and_signup_failed_alert(self):
+        ft = {"r": "https://www.google.com/search", "s": "google", "m": "cpc", "c": "launch"}
+        self.assertEqual(
+            self._post_payload(
+                {
+                    "n": "pageview",
+                    "u": "https://nfe.gestaobem.com/?utm_source=google&utm_medium=cpc&utm_campaign=launch",
+                    "r": "https://www.google.com/search",
+                }
+            ),
+            204,
+        )
+        for name in ("signup_started", "signup_failed"):
+            self.assertEqual(
+                self._post_payload(
+                    {
+                        "n": "event",
+                        "e": name,
+                        "p": {"status": 404} if name == "signup_failed" else {},
+                        "u": "https://nfe.gestaobem.com/cadastro",
+                        "ft": ft,
+                    }
+                ),
+                204,
+            )
+        status, _, body = self._request("/v1/apps/nfe.gestaobem.com?range=24h", host="127.0.0.1")
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        self.assertEqual(
+            payload["events"],
+            [
+                {"name": "signup_failed", "count": 1},
+                {"name": "signup_started", "count": 1},
+            ],
+        )
+        self.assertEqual(len(payload["funnel"]), 1)
+        funnel = payload["funnel"][0]
+        self.assertEqual(funnel["referrer"], "www.google.com")
+        self.assertEqual(funnel["source"], "google")
+        self.assertEqual(funnel["visits"], 1)
+        self.assertEqual(funnel["signup_started"], 1)
+        self.assertEqual(funnel["signup_completed"], 0)
+        self.assertEqual(funnel["signup_failed"], 1)
+        rules = {row["rule"]: row["count"] for row in payload["alerts"]}
+        self.assertEqual(rules, {"signup_failed": 1, "signup_incomplete": 1})
+
+    def test_signup_started_without_completed_alert(self):
+        self.assertEqual(
+            self._post_payload({"n": "event", "e": "signup_started", "u": "https://nfe.gestaobem.com/signup"}),
+            204,
+        )
+        status, _, body = self._request("/v1/apps/nfe.gestaobem.com?range=24h", host="127.0.0.1")
+        payload = json.loads(body)
+        rules = {row["rule"]: row["count"] for row in payload["alerts"]}
+        self.assertEqual(rules.get("signup_incomplete"), 1)
+
+    def test_summary_previous_period(self):
+        now = int(time.time())
+        self.httpd.store.insert_hit(
+            ts=now - 36 * 3600,
+            host="nfe.gestaobem.com",
+            path="/",
+            referrer="",
+            utm_source="",
+            utm_medium="",
+            utm_campaign="",
+            visitor_hash="old",
+            name="pageview",
+        )
+        self.assertEqual(
+            self._post_payload({"n": "pageview", "u": "https://nfe.gestaobem.com/", "r": ""}),
+            204,
+        )
+        status, _, body = self._request("/v1/apps/nfe.gestaobem.com?range=24h", host="127.0.0.1")
+        payload = json.loads(body)
+        self.assertEqual(payload["pageviews"], 1)
+        self.assertEqual(payload["previous"]["pageviews"], 1)
+        self.assertEqual(payload["previous"]["uniques"], 1)
+
+    def test_internal_referrer_is_separate_from_direct(self):
+        self._post_payload({"n": "pageview", "u": "https://nfe.gestaobem.com/", "r": ""})
+        self._post_payload(
+            {
+                "n": "pageview",
+                "u": "https://nfe.gestaobem.com/login",
+                "r": "https://nfe.gestaobem.com/",
+            }
+        )
+        status, _, body = self._request("/v1/apps/nfe.gestaobem.com?range=24h", host="127.0.0.1")
+        payload = json.loads(body)
+        refs = {row["referrer"]: row["pageviews"] for row in payload["referrers"]}
+        self.assertEqual(refs.get(""), 1)
+        self.assertEqual(refs.get("(internal)"), 1)
+
 
 class UpstreamHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -525,7 +818,14 @@ class UpstreamHandler(BaseHTTPRequestHandler):
         return
 
     def do_GET(self):
-        if self.path.startswith("/pdf"):
+        encoding = None
+        if self.path.startswith("/gzip"):
+            body = b"<html><body>zipped</body></html>"
+            ctype = "text/html; charset=utf-8"
+            if "gzip" in (self.headers.get("Accept-Encoding") or "").lower():
+                body = gzip.compress(body)
+                encoding = "gzip"
+        elif self.path.startswith("/pdf"):
             # Enel anexo PDF takes ~2.5s on hora-solar; 2.0s sidecar → empty 502.
             time.sleep(2.5)
             body = b"%PDF-1.4 slow-anexo\n"
@@ -541,6 +841,8 @@ class UpstreamHandler(BaseHTTPRequestHandler):
             ctype = "text/html"
         self.send_response(200)
         self.send_header("Content-Type", ctype)
+        if encoding:
+            self.send_header("Content-Encoding", encoding)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -651,6 +953,18 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b'<script src="/cleat/a.js" defer></script>', body)
         self.assertIn(b"hi", body)
+
+    def test_injects_into_html_when_client_accepts_gzip(self):
+        # Phoenix (Bandit) and Next gzip HTML when the client asks; the sidecar
+        # must request identity upstream or inject_html sees compressed bytes
+        # and silently skips the script tag (issue #263).
+        status, headers, body = self._request(
+            "/gzip", headers={"Accept-Encoding": "gzip, deflate, br"}
+        )
+        self.assertEqual(status, 200)
+        self.assertIsNone(headers.get("Content-Encoding"))
+        self.assertIn(b'<script src="/cleat/a.js" defer></script>', body)
+        self.assertIn(b"zipped", body)
 
     def test_json_body_unchanged(self):
         status, _, body = self._request("/api")

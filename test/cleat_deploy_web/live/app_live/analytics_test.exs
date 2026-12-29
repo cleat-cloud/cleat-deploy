@@ -54,4 +54,62 @@ defmodule CleatDeployWeb.AppLive.AnalyticsTest do
     view |> element("#analytics-inject-toggle") |> render_click()
     assert Apps.get_app!(scope, app.id).analytics_inject
   end
+
+  test "analytics tab shows previous period, events, funnel and alerts", %{
+    conn: conn,
+    scope: scope,
+    server: server
+  } do
+    app = TenancyFixtures.app_fixture(scope, server, %{runtime: "phoenix", slug: "nfe-z"})
+
+    Application.put_env(:cleat_deploy, :analytics_app_stub, %{
+      pageviews: 5,
+      uniques: 2,
+      previous: %{pageviews: 3, uniques: 1},
+      series: [],
+      paths: [%{path: "/projetos/:id/dossie", pageviews: 3}],
+      referrers: [%{referrer: "", pageviews: 2}, %{referrer: "(internal)", pageviews: 1}],
+      utm: [],
+      events: [%{name: "signup_failed", count: 1}],
+      funnel: [
+        %{
+          referrer: "www.google.com",
+          source: "google",
+          medium: "cpc",
+          campaign: "launch",
+          visits: 4,
+          signup_started: 2,
+          signup_completed: 1,
+          signup_failed: 1
+        }
+      ],
+      alerts: [%{rule: "signup_failed", count: 1}],
+      stale: false
+    })
+
+    {:ok, view, html} = live(conn, ~p"/apps/#{app.id}?tab=analytics")
+    assert html =~ "prev 24h: 3"
+    assert html =~ "+67%"
+    assert html =~ "/projetos/:id/dossie"
+    assert html =~ "(direct)"
+    assert html =~ "(internal)"
+    assert has_element?(view, "#analytics-alerts")
+    assert html =~ "signup_failed event"
+    assert has_element?(view, "#analytics-events")
+    assert has_element?(view, "#analytics-funnel")
+    assert html =~ "google / cpc / launch"
+  after
+    Application.delete_env(:cleat_deploy, :analytics_app_stub)
+  end
+
+  test "saves logged-in prefixes to ignore", %{conn: conn, scope: scope, server: server} do
+    app = TenancyFixtures.app_fixture(scope, server, %{runtime: "phoenix", slug: "nfe-z"})
+    {:ok, view, _} = live(conn, ~p"/apps/#{app.id}?tab=analytics")
+
+    view
+    |> form("#analytics-prefixes-form", prefixes: "/projetos, admin")
+    |> render_submit()
+
+    assert Apps.get_app!(scope, app.id).analytics_ignore_prefixes == "/projetos,/admin"
+  end
 end

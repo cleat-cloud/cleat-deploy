@@ -53,6 +53,10 @@
     "paths",
     "referrers",
     "utm",
+    "events",
+    "funnel",
+    "previous",
+    "alerts",
     "stale"
   ],
   "deployment": [

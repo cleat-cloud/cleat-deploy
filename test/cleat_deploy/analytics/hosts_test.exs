@@ -41,6 +41,29 @@ defmodule CleatDeploy.Analytics.HostsTest do
     refute Map.has_key?(payload, "chat.example.com")
   end
 
+  test "includes normalized ignore prefixes for logged-in areas" do
+    scope = TenancyFixtures.scope_fixture()
+    server = TenancyFixtures.server_fixture(scope)
+
+    app =
+      TenancyFixtures.app_fixture(scope, server, %{
+        slug: "hora-solar",
+        host: "horasolar.com",
+        port: 4023,
+        runtime: "golang"
+      })
+
+    {:ok, app} =
+      app
+      |> Ecto.Changeset.change(%{analytics_ignore_prefixes: "/projetos/, admin, /app"})
+      |> CleatDeploy.Repo.update()
+
+    payload = Hosts.payload(server.id)
+    assert app.analytics_ignore_prefixes == "/projetos/, admin, /app"
+
+    assert payload["horasolar.com"]["ignore_prefixes"] == ["/projetos", "/admin", "/app"]
+  end
+
   test "expands comma-separated host aliases" do
     scope = TenancyFixtures.scope_fixture()
     server = TenancyFixtures.server_fixture(scope)

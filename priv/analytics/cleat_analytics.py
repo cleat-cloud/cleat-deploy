@@ -8,6 +8,7 @@ import hmac
 import http.client
 import json
 import os
+import re
 import sqlite3
 import sys
 import threading
@@ -18,13 +19,38 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 SCRIPT_TAG = b'<script src="/cleat/a.js" defer></script>'
 SCRIPT_JS = (
-    b'(()=>{try{var b=new Blob([JSON.stringify({n:"pageview",u:location.href,r:document.referrer||""})],'
-    b'{type:"text/plain"});navigator.sendBeacon("/cleat/a",b);}catch(e){}})();'
+    b'(()=>{var K="_cleat_ft",last="";'
+    b'var send=function(p){try{var b=new Blob([JSON.stringify(p)],{type:"text/plain"});'
+    b'if(navigator.sendBeacon){navigator.sendBeacon("/cleat/a",b);}'
+    b'else{fetch("/cleat/a",{method:"POST",body:JSON.stringify(p),keepalive:true}).catch(function(){});}}catch(e){}};'
+    b'var utm=function(){try{var q=new URLSearchParams(location.search);'
+    b'return[q.get("utm_source")||"",q.get("utm_medium")||"",q.get("utm_campaign")||""];}'
+    b'catch(e){return["","",""];}};'
+    b'var ft=function(){try{var raw=localStorage.getItem(K);if(raw){return JSON.parse(raw);}'
+    b'var u=utm(),v={r:document.referrer||"",s:u[0],m:u[1],c:u[2]};'
+    b'localStorage.setItem(K,JSON.stringify(v));return v;}'
+    b'catch(e){return{r:document.referrer||"",s:"",m:"",c:""};}};'
+    b'var pv=function(){var h=location.href;if(h===last){return;}'
+    b'var ref=last||document.referrer||"";last=h;send({n:"pageview",u:h,r:ref});};'
+    b'window.cleat=function(kind,name,props){if(kind!=="event"||!name){return;}'
+    b'send({n:"event",e:String(name),p:props||{},u:location.href,ft:ft()});};'
+    b'if(!window.__cleatInit){window.__cleatInit=1;'
+    b'var wrap=function(m){var o=history[m];if(!o){return;}'
+    b'history[m]=function(){var r=o.apply(this,arguments);setTimeout(pv,0);return r;};};'
+    b'wrap("pushState");wrap("replaceState");'
+    b'window.addEventListener("popstate",pv);'
+    b'window.addEventListener("phx:page-loading-stop",pv);'
+    b'window.addEventListener("pageshow",function(e){if(e.persisted){last="";pv();}});'
+    b'ft();pv();}})();'
 )
 PATH_MAX = 512
 UTM_MAX = 128
+PROPS_MAX = 512
+EVENT_NAME_MAX = 64
+INTERNAL_REFERRER = "(internal)"
 RAW_DAYS = 7
-ROLLUP_DAYS = 90
+# 180d keeps the previous 90d window available for period comparisons.
+ROLLUP_DAYS = 180
 MAX_BODY = 8 * 1024
 DEFAULT_PORT = 8799
 DEFAULT_DB = "/var/lib/cleat-analytics/analytics.db"
@@ -56,12 +82,14 @@ CREATE TABLE IF NOT EXISTS hits (
   ts INTEGER NOT NULL,
   host TEXT NOT NULL,
   path TEXT NOT NULL,
+  norm_path TEXT NOT NULL DEFAULT '',
   referrer TEXT NOT NULL DEFAULT '',
   utm_source TEXT NOT NULL DEFAULT '',
   utm_medium TEXT NOT NULL DEFAULT '',
   utm_campaign TEXT NOT NULL DEFAULT '',
   visitor_hash TEXT NOT NULL,
-  name TEXT NOT NULL
+  name TEXT NOT NULL,
+  props TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS hits_host_ts ON hits(host, ts);
 
@@ -98,7 +126,36 @@ CREATE TABLE IF NOT EXISTS daily_utm (
   pageviews INTEGER NOT NULL,
   PRIMARY KEY (day, host, utm_source, utm_medium, utm_campaign)
 );
+
+CREATE TABLE IF NOT EXISTS daily_attribution (
+  day TEXT NOT NULL,
+  host TEXT NOT NULL,
+  referrer TEXT NOT NULL,
+  utm_source TEXT NOT NULL,
+  utm_medium TEXT NOT NULL,
+  utm_campaign TEXT NOT NULL,
+  pageviews INTEGER NOT NULL,
+  PRIMARY KEY (day, host, referrer, utm_source, utm_medium, utm_campaign)
+);
+
+CREATE TABLE IF NOT EXISTS daily_events (
+  day TEXT NOT NULL,
+  host TEXT NOT NULL,
+  name TEXT NOT NULL,
+  referrer TEXT NOT NULL,
+  utm_source TEXT NOT NULL,
+  utm_medium TEXT NOT NULL,
+  utm_campaign TEXT NOT NULL,
+  count INTEGER NOT NULL,
+  PRIMARY KEY (day, host, name, referrer, utm_source, utm_medium, utm_campaign)
+);
 """
+
+EVENT_NAME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$")
+UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+NUMERIC_RE = re.compile(r"^\d+$")
 
 
 def normalize_path(url):
@@ -108,6 +165,37 @@ def normalize_path(url):
     if len(path) > PATH_MAX:
         path = path[:PATH_MAX]
     return path or "/"
+
+
+def normalize_path_pattern(path):
+    """Collapse numeric and UUID path segments: /projetos/76/dossie -> /projetos/:id/dossie."""
+    parts = (path or "/").split("/")
+    out = []
+    for part in parts:
+        if NUMERIC_RE.match(part) or UUID_RE.match(part):
+            out.append(":id")
+        else:
+            out.append(part)
+    return "/".join(out)
+
+
+def normalize_event_name(value):
+    if not isinstance(value, str):
+        return ""
+    value = value.strip()
+    if not EVENT_NAME_RE.match(value):
+        return ""
+    return value.lower()
+
+
+def serialize_props(value):
+    if not isinstance(value, dict):
+        return ""
+    try:
+        raw = json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    except (TypeError, ValueError):
+        return ""
+    return raw[:PROPS_MAX]
 
 
 def _utm_one(values):
@@ -135,7 +223,7 @@ def normalize_referrer(referrer, host):
     if not ref_host:
         return ""
     if host and ref_host.lower() == host.lower():
-        return ""
+        return INTERNAL_REFERRER
     return ref_host
 
 
@@ -178,31 +266,106 @@ def resolve_host(host, hosts):
     return folded.get(key)
 
 
+def _host_info(hosts, resolved):
+    info = hosts.get(resolved) if isinstance(hosts, dict) else None
+    return info if isinstance(info, dict) else {}
+
+
+def ignored_path(path, info):
+    prefixes = info.get("ignore_prefixes") if isinstance(info, dict) else None
+    if not isinstance(prefixes, list):
+        return False
+    for prefix in prefixes:
+        if not isinstance(prefix, str):
+            continue
+        base = prefix.strip().rstrip("/") or "/"
+        if base == "/" or path == base or path.startswith(base + "/"):
+            return True
+    return False
+
+
+def _event_attribution(data, url):
+    ft = data.get("ft")
+    has_first_touch = isinstance(ft, dict) and bool(ft)
+    if not isinstance(ft, dict):
+        ft = {}
+    referrer = ft.get("r") or ft.get("referrer") or data.get("r") or ""
+    source = ft.get("s") if ft.get("s") is not None else ft.get("utm_source", "")
+    medium = ft.get("m") if ft.get("m") is not None else ft.get("utm_medium", "")
+    campaign = ft.get("c") if ft.get("c") is not None else ft.get("utm_campaign", "")
+    if not has_first_touch and not (source or medium or campaign):
+        source, medium, campaign = utm_from(url)
+    if not isinstance(referrer, str):
+        referrer = ""
+    return (
+        referrer,
+        _utm_one([source]),
+        _utm_one([medium]),
+        _utm_one([campaign]),
+    )
+
+
 def parse_event(*, host, payload, hosts, salt, ip, ua, day):
-    resolved = resolve_host(host, hosts)
-    if not resolved:
-        return None
     try:
         data = json.loads(payload)
     except (TypeError, ValueError, UnicodeDecodeError):
         return None
-    if not isinstance(data, dict) or data.get("n") != "pageview":
+    if not isinstance(data, dict):
         return None
+    kind = data.get("n")
     url = data.get("u") or ""
-    referrer = data.get("r") or ""
-    if not isinstance(url, str) or not isinstance(referrer, str):
+    if not isinstance(url, str):
         return None
-    utm_source, utm_medium, utm_campaign = utm_from(url)
-    return {
-        "host": resolved,
-        "path": normalize_path(url),
-        "referrer": normalize_referrer(referrer, resolved),
-        "utm_source": utm_source,
-        "utm_medium": utm_medium,
-        "utm_campaign": utm_campaign,
-        "visitor_hash": visitor_hash(salt, ip, ua, resolved, day),
-        "name": "pageview",
-    }
+    # Server-side event posts hit the loopback sidecar directly, so the Host
+    # header is 127.0.0.1; trust the public hostname in `u` only in that case.
+    target_host = host
+    if canonical_host(host) in ("127.0.0.1", "localhost"):
+        parsed_host = urlparse(url).hostname
+        if parsed_host:
+            target_host = parsed_host
+    resolved = resolve_host(target_host, hosts)
+    if not resolved:
+        return None
+    path = normalize_path(url)
+    norm_path = normalize_path_pattern(path)
+    if kind == "pageview":
+        info = _host_info(hosts, resolved)
+        if ignored_path(path, info):
+            return None
+        referrer = data.get("r") or ""
+        if not isinstance(referrer, str):
+            return None
+        utm_source, utm_medium, utm_campaign = utm_from(url)
+        return {
+            "host": resolved,
+            "path": path,
+            "norm_path": norm_path,
+            "referrer": normalize_referrer(referrer, resolved),
+            "utm_source": utm_source,
+            "utm_medium": utm_medium,
+            "utm_campaign": utm_campaign,
+            "visitor_hash": visitor_hash(salt, ip, ua, resolved, day),
+            "name": "pageview",
+            "props": "",
+        }
+    if kind == "event":
+        event_name = normalize_event_name(data.get("e"))
+        if not event_name or event_name == "pageview":
+            return None
+        referrer, utm_source, utm_medium, utm_campaign = _event_attribution(data, url)
+        return {
+            "host": resolved,
+            "path": path,
+            "norm_path": norm_path,
+            "referrer": normalize_referrer(referrer, resolved),
+            "utm_source": utm_source,
+            "utm_medium": utm_medium,
+            "utm_campaign": utm_campaign,
+            "visitor_hash": visitor_hash(salt, ip, ua, resolved, day),
+            "name": event_name,
+            "props": serialize_props(data.get("p")),
+        }
+    return None
 
 
 class Store:
@@ -214,7 +377,27 @@ class Store:
         self.conn.execute("PRAGMA busy_timeout=5000")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self.conn.commit()
+
+    def _migrate(self):
+        cols = {row[1] for row in self.conn.execute("PRAGMA table_info(hits)")}
+        if "norm_path" not in cols:
+            self.conn.execute(
+                "ALTER TABLE hits ADD COLUMN norm_path TEXT NOT NULL DEFAULT ''"
+            )
+        if "props" not in cols:
+            self.conn.execute(
+                "ALTER TABLE hits ADD COLUMN props TEXT NOT NULL DEFAULT ''"
+            )
+        rows = self.conn.execute(
+            "SELECT rowid, path FROM hits WHERE norm_path = ''"
+        ).fetchall()
+        if rows:
+            self.conn.executemany(
+                "UPDATE hits SET norm_path = ? WHERE rowid = ?",
+                [(normalize_path_pattern(path), rowid) for rowid, path in rows],
+            )
 
     def insert_hit(
         self,
@@ -227,25 +410,29 @@ class Store:
         utm_campaign,
         visitor_hash,
         name,
+        norm_path="",
+        props="",
     ):
         with self._lock:
             self.conn.execute(
                 """
                 INSERT INTO hits (
-                  ts, host, path, referrer, utm_source, utm_medium, utm_campaign,
-                  visitor_hash, name
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  ts, host, path, norm_path, referrer, utm_source, utm_medium,
+                  utm_campaign, visitor_hash, name, props
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     int(ts),
                     host,
                     path,
+                    norm_path or normalize_path_pattern(path),
                     referrer or "",
                     utm_source or "",
                     utm_medium or "",
                     utm_campaign or "",
                     visitor_hash,
                     name,
+                    props or "",
                 ),
             )
             self.conn.commit()
@@ -304,9 +491,11 @@ class Store:
 
     def app_summary(self, host, range_key, now_ts, hosts=None):
         resolved = resolve_host(host, hosts or {}) or canonical_host(host) or host
+        now_ts = int(now_ts)
+        alerts = self._alerts_24h(resolved, now_ts)
         if range_key == "90d":
-            return self._app_summary_rollup(resolved, now_ts)
-        since = int(now_ts) - _range_seconds(range_key)
+            return self._app_summary_rollup(resolved, now_ts, alerts)
+        since = now_ts - _range_seconds(range_key)
         hourly = range_key != "7d"
         with self._lock:
             pageviews, uniques = self.conn.execute(
@@ -342,10 +531,11 @@ class Store:
                 {"path": path, "pageviews": int(n)}
                 for path, n in self.conn.execute(
                     """
-                    SELECT path, COUNT(*)
+                    SELECT CASE WHEN norm_path != '' THEN norm_path ELSE path END AS p,
+                           COUNT(*)
                     FROM hits
                     WHERE name = 'pageview' AND host = ? AND ts >= ?
-                    GROUP BY path
+                    GROUP BY p
                     ORDER BY COUNT(*) DESC
                     LIMIT 20
                     """,
@@ -380,6 +570,39 @@ class Store:
                     (resolved, since),
                 )
             ]
+            events = [
+                {"name": name, "count": int(n)}
+                for name, n in self.conn.execute(
+                    """
+                    SELECT name, COUNT(*)
+                    FROM hits
+                    WHERE name != 'pageview' AND host = ? AND ts >= ?
+                    GROUP BY name
+                    ORDER BY COUNT(*) DESC, name
+                    LIMIT 20
+                    """,
+                    (resolved, since),
+                )
+            ]
+            visit_rows = self.conn.execute(
+                """
+                SELECT referrer, utm_source, utm_medium, utm_campaign, COUNT(*)
+                FROM hits
+                WHERE name = 'pageview' AND host = ? AND ts >= ?
+                GROUP BY referrer, utm_source, utm_medium, utm_campaign
+                """,
+                (resolved, since),
+            ).fetchall()
+            event_rows = self.conn.execute(
+                """
+                SELECT name, referrer, utm_source, utm_medium, utm_campaign, COUNT(*)
+                FROM hits
+                WHERE name != 'pageview' AND host = ? AND ts >= ?
+                GROUP BY name, referrer, utm_source, utm_medium, utm_campaign
+                """,
+                (resolved, since),
+            ).fetchall()
+        previous = self._previous_raw(resolved, now_ts, range_key)
         return {
             "pageviews": int(pageviews or 0),
             "uniques": int(uniques or 0),
@@ -387,9 +610,54 @@ class Store:
             "paths": paths,
             "referrers": referrers,
             "utm": utm,
+            "events": events,
+            "funnel": _build_funnel(visit_rows, event_rows),
+            "previous": previous,
+            "alerts": alerts,
         }
 
-    def _app_summary_rollup(self, host, now_ts):
+    def _previous_raw(self, host, now_ts, range_key):
+        if range_key == "7d":
+            return self._previous_rollup_for_host(host, now_ts, 14, 7)
+        since = now_ts - _range_seconds(range_key)
+        prev_start = since - _range_seconds(range_key)
+        with self._lock:
+            row = self.conn.execute(
+                """
+                SELECT COUNT(*), COUNT(DISTINCT visitor_hash)
+                FROM hits
+                WHERE name = 'pageview' AND host = ? AND ts >= ? AND ts < ?
+                """,
+                (host, prev_start, since),
+            ).fetchone()
+        return {"pageviews": int(row[0] or 0), "uniques": int(row[1] or 0)}
+
+    def _alerts_24h(self, host, now_ts):
+        since = now_ts - 86400
+        with self._lock:
+            rows = dict(
+                self.conn.execute(
+                    """
+                    SELECT name, COUNT(*)
+                    FROM hits
+                    WHERE host = ? AND ts >= ?
+                      AND name IN ('signup_started', 'signup_completed', 'signup_failed')
+                    GROUP BY name
+                    """,
+                    (host, since),
+                ).fetchall()
+            )
+        failed = int(rows.get("signup_failed", 0) or 0)
+        started = int(rows.get("signup_started", 0) or 0)
+        completed = int(rows.get("signup_completed", 0) or 0)
+        alerts = []
+        if failed > 0:
+            alerts.append({"rule": "signup_failed", "count": failed})
+        if started > 0 and completed == 0:
+            alerts.append({"rule": "signup_incomplete", "count": started})
+        return alerts
+
+    def _app_summary_rollup(self, host, now_ts, alerts=None):
         start_day = _day_ago(now_ts, 90)
         with self._lock:
             pageviews, uniques = self.conn.execute(
@@ -412,19 +680,24 @@ class Store:
                     (host, start_day),
                 )
             ]
+            raw_paths = self.conn.execute(
+                """
+                SELECT path, SUM(pageviews)
+                FROM daily_paths
+                WHERE host = ? AND day >= ?
+                GROUP BY path
+                """,
+                (host, start_day),
+            ).fetchall()
+            path_totals = {}
+            for path, n in raw_paths:
+                key = normalize_path_pattern(path)
+                path_totals[key] = path_totals.get(key, 0) + int(n or 0)
             paths = [
-                {"path": path, "pageviews": int(n)}
-                for path, n in self.conn.execute(
-                    """
-                    SELECT path, SUM(pageviews)
-                    FROM daily_paths
-                    WHERE host = ? AND day >= ?
-                    GROUP BY path
-                    ORDER BY SUM(pageviews) DESC
-                    LIMIT 20
-                    """,
-                    (host, start_day),
-                )
+                {"path": path, "pageviews": n}
+                for path, n in sorted(
+                    path_totals.items(), key=lambda kv: kv[1], reverse=True
+                )[:20]
             ]
             referrers = [
                 {"referrer": ref, "pageviews": int(n)}
@@ -454,6 +727,39 @@ class Store:
                     (host, start_day),
                 )
             ]
+            events = [
+                {"name": name, "count": int(n)}
+                for name, n in self.conn.execute(
+                    """
+                    SELECT name, SUM(count)
+                    FROM daily_events
+                    WHERE host = ? AND day >= ?
+                    GROUP BY name
+                    ORDER BY SUM(count) DESC, name
+                    LIMIT 20
+                    """,
+                    (host, start_day),
+                )
+            ]
+            visit_rows = self.conn.execute(
+                """
+                SELECT referrer, utm_source, utm_medium, utm_campaign, SUM(pageviews)
+                FROM daily_attribution
+                WHERE host = ? AND day >= ?
+                GROUP BY referrer, utm_source, utm_medium, utm_campaign
+                """,
+                (host, start_day),
+            ).fetchall()
+            event_rows = self.conn.execute(
+                """
+                SELECT name, referrer, utm_source, utm_medium, utm_campaign, SUM(count)
+                FROM daily_events
+                WHERE host = ? AND day >= ?
+                GROUP BY name, referrer, utm_source, utm_medium, utm_campaign
+                """,
+                (host, start_day),
+            ).fetchall()
+        previous = self._previous_rollup_for_host(host, now_ts, 180, 90)
         return {
             "pageviews": int(pageviews or 0),
             "uniques": int(uniques or 0),
@@ -461,7 +767,25 @@ class Store:
             "paths": paths,
             "referrers": referrers,
             "utm": utm,
+            "events": events,
+            "funnel": _build_funnel(visit_rows, event_rows),
+            "previous": previous,
+            "alerts": alerts or [],
         }
+
+    def _previous_rollup_for_host(self, host, now_ts, older_days, newer_days):
+        start_day = _day_ago(now_ts, older_days)
+        end_day = _day_ago(now_ts, newer_days)
+        with self._lock:
+            row = self.conn.execute(
+                """
+                SELECT COALESCE(SUM(pageviews), 0), COALESCE(SUM(unique_visitors), 0)
+                FROM daily_totals
+                WHERE host = ? AND day >= ? AND day < ?
+                """,
+                (host, start_day, end_day),
+            ).fetchone()
+        return {"pageviews": int(row[0] or 0), "uniques": int(row[1] or 0)}
 
     def rollup_and_prune(self, now_ts):
         now_ts = int(now_ts)
@@ -473,7 +797,14 @@ class Store:
                 datetime.fromtimestamp(now_ts, tz=timezone.utc)
                 - timedelta(days=ROLLUP_DAYS)
             ).strftime("%Y-%m-%d")
-            for table in ("daily_totals", "daily_paths", "daily_referrers", "daily_utm"):
+            for table in (
+                "daily_totals",
+                "daily_paths",
+                "daily_referrers",
+                "daily_utm",
+                "daily_attribution",
+                "daily_events",
+            ):
                 self.conn.execute(f"DELETE FROM {table} WHERE day < ?", (rollup_day,))
             self.conn.commit()
             self._trim_if_oversized()
@@ -516,7 +847,7 @@ class Store:
             INSERT INTO daily_paths (day, host, path, pageviews)
             SELECT strftime('%Y-%m-%d', ts, 'unixepoch') AS day,
                    host,
-                   path,
+                   CASE WHEN norm_path != '' THEN norm_path ELSE path END AS path,
                    COUNT(*)
             FROM hits
             WHERE name = 'pageview'
@@ -563,6 +894,49 @@ class Store:
             """,
             (fresh_after,),
         )
+        self.conn.execute(
+            """
+            INSERT INTO daily_attribution (
+              day, host, referrer, utm_source, utm_medium, utm_campaign, pageviews
+            )
+            SELECT strftime('%Y-%m-%d', ts, 'unixepoch') AS day,
+                   host,
+                   referrer,
+                   utm_source,
+                   utm_medium,
+                   utm_campaign,
+                   COUNT(*)
+            FROM hits
+            WHERE name = 'pageview'
+            GROUP BY day, host, referrer, utm_source, utm_medium, utm_campaign
+            ON CONFLICT(day, host, referrer, utm_source, utm_medium, utm_campaign)
+            DO UPDATE SET pageviews = excluded.pageviews
+            WHERE excluded.day > ?
+            """,
+            (fresh_after,),
+        )
+        self.conn.execute(
+            """
+            INSERT INTO daily_events (
+              day, host, name, referrer, utm_source, utm_medium, utm_campaign, count
+            )
+            SELECT strftime('%Y-%m-%d', ts, 'unixepoch') AS day,
+                   host,
+                   name,
+                   referrer,
+                   utm_source,
+                   utm_medium,
+                   utm_campaign,
+                   COUNT(*)
+            FROM hits
+            WHERE name != 'pageview'
+            GROUP BY day, host, name, referrer, utm_source, utm_medium, utm_campaign
+            ON CONFLICT(day, host, name, referrer, utm_source, utm_medium, utm_campaign)
+            DO UPDATE SET count = excluded.count
+            WHERE excluded.day > ?
+            """,
+            (fresh_after,),
+        )
 
     def _db_size(self):
         size = 0
@@ -596,6 +970,62 @@ def _utm_json(source, medium, campaign, n):
         "campaign": campaign,
         "pageviews": int(n),
     }
+
+
+def _build_funnel(visit_rows, event_rows):
+    data = {}
+
+    def row_for(key):
+        row = data.get(key)
+        if row is None:
+            row = {
+                "referrer": key[0],
+                "source": key[1],
+                "medium": key[2],
+                "campaign": key[3],
+                "visits": 0,
+                "signup_started": 0,
+                "signup_completed": 0,
+                "signup_failed": 0,
+            }
+            data[key] = row
+        return row
+
+    for referrer, source, medium, campaign, n in visit_rows:
+        key = (
+            referrer or "",
+            source or "",
+            medium or "",
+            campaign or "",
+        )
+        row_for(key)["visits"] += int(n or 0)
+    for name, referrer, source, medium, campaign, n in event_rows:
+        if name not in ("signup_started", "signup_completed", "signup_failed"):
+            continue
+        key = (
+            referrer or "",
+            source or "",
+            medium or "",
+            campaign or "",
+        )
+        row_for(key)[name] += int(n or 0)
+    rows = [
+        row
+        for row in data.values()
+        if row["visits"] > 0
+        or row["signup_started"] > 0
+        or row["signup_completed"] > 0
+        or row["signup_failed"] > 0
+    ]
+    rows.sort(
+        key=lambda row: (
+            row["signup_completed"],
+            row["signup_started"],
+            row["visits"],
+        ),
+        reverse=True,
+    )
+    return rows[:20]
 
 
 def _range_seconds(range_key):
@@ -886,7 +1316,10 @@ class AnalyticsHandler(BaseHTTPRequestHandler):
         try:
             headers = {}
             for key, value in self.headers.items():
-                if key.lower() in HOP_BY_HOP:
+                # Upstream gzip (Phoenix Bandit, Next) hides </body> from
+                # inject_html; ask the origin for identity and let Caddy's
+                # encode gzip compress the injected page for the browser.
+                if key.lower() in HOP_BY_HOP or key.lower() == "accept-encoding":
                     continue
                 headers[key] = value
             body = self._proxy_request_body()
