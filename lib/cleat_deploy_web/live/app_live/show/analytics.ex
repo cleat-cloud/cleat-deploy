@@ -92,7 +92,7 @@ defmodule CleatDeployWeb.AppLive.Show.Analytics do
 
   defp collection_broken?(app, summary, scope) do
     app.analytics_inject and is_map(summary) and not summary.stale and summary.pageviews == 0 and
-      AccessCounts.for_app(scope, app, range: "24h", limit: 1) != []
+      AccessCounts.human_requests_for_app(scope, app) > 0
   end
 
   defp inject_flash(true), do: "Analytics inject on. Deploy to apply Caddy."

@@ -141,6 +141,7 @@ defmodule CleatDeploy.Analytics.SummaryHttp do
        utm: Enum.map(list_field(row, :utm), &utm_row/1),
        events: Enum.map(list_field(row, :events), &event_row/1),
        funnel: Enum.map(list_field(row, :funnel), &funnel_row/1),
+       landings: Enum.map(list_field(row, :landings), &landing_row/1),
        previous: previous_field(row),
        alerts: Enum.map(list_field(row, :alerts), &alert_row/1),
        stale: false
@@ -184,6 +185,26 @@ defmodule CleatDeploy.Analytics.SummaryHttp do
       source: "",
       medium: "",
       campaign: "",
+      visits: 0,
+      signup_started: 0,
+      signup_completed: 0,
+      signup_failed: 0
+    }
+  end
+
+  defp landing_row(row) when is_map(row) do
+    %{
+      landing: string_field(row, :landing),
+      visits: int_field(row, :visits),
+      signup_started: int_field(row, :signup_started),
+      signup_completed: int_field(row, :signup_completed),
+      signup_failed: int_field(row, :signup_failed)
+    }
+  end
+
+  defp landing_row(_row) do
+    %{
+      landing: "",
       visits: 0,
       signup_started: 0,
       signup_completed: 0,

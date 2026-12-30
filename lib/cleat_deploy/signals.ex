@@ -453,7 +453,7 @@ defmodule CleatDeploy.Signals do
 
   defp alert_message("analytics_broken", row),
     do:
-      "Coleta de analytics quebrada em #{row.slug}: #{row.requests} requests no log e 0 pageviews em 24h"
+      "Coleta de analytics quebrada em #{row.slug}: #{row.requests} requests HTML humanos vs #{Map.get(row, :bot_requests, 0)} de bot no log e 0 pageviews em 24h"
 
   defp alert_message("ingest_stale", %{ingest: ingest}), do: ingest_message(ingest)
   defp alert_message(_rule, row), do: "Alerta em #{row.slug}"

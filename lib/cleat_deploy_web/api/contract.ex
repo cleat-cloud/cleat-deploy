@@ -18,7 +18,7 @@ defmodule CleatDeployWeb.Api.Contract do
     "analytics_visited" => ~w(app_id slug name host pageviews),
     "analytics_summary" => ~w(
       app_id slug range pageviews uniques series paths referrers utm
-      events funnel previous alerts stale
+      events funnel landings previous alerts stale
     ),
     "server" => ~w(
       id name host_ip ssh_user ssh_port region provider deploy_mode instance_status

@@ -7,7 +7,7 @@ defmodule CleatDeploy.Analytics do
   alias CleatDeploy.Apps.App
 
   @runtimes ~w(phoenix golang node rails rust gleam python)
-  @ranges ~w(24h 7d 90d)
+  @ranges ~w(24h 7d 28d 90d)
 
   def listen_port do
     Application.get_env(:cleat_deploy, :analytics_listen_port, 8799)
@@ -38,6 +38,7 @@ defmodule CleatDeploy.Analytics do
       utm: [],
       events: [],
       funnel: [],
+      landings: [],
       previous: %{pageviews: 0, uniques: 0},
       alerts: [],
       stale: stale
@@ -92,6 +93,7 @@ defmodule CleatDeploy.Analytics do
     |> Map.put(:previous, Map.merge(default, Map.get(summary, :previous) || %{}))
     |> Map.update(:events, [], &List.wrap/1)
     |> Map.update(:funnel, [], &List.wrap/1)
+    |> Map.update(:landings, [], &List.wrap/1)
     |> Map.update(:alerts, [], &List.wrap/1)
   end
 
