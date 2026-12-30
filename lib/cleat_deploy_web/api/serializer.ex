@@ -209,6 +209,7 @@ defmodule CleatDeployWeb.Api.Serializer do
       utm: summary.utm,
       events: Map.get(summary, :events, []),
       funnel: Map.get(summary, :funnel, []),
+      landings: Map.get(summary, :landings, []),
       previous: Map.get(summary, :previous, %{pageviews: 0, uniques: 0}),
       alerts: Map.get(summary, :alerts, []),
       stale: summary.stale

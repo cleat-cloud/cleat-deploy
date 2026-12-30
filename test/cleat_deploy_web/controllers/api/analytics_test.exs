@@ -183,6 +183,29 @@ defmodule CleatDeployWeb.Api.AnalyticsTest do
                Contract.keys("analytics_summary") |> Enum.sort()
     end
 
+    test "accepts the 28d range", ctx do
+      app = TenancyFixtures.app_fixture(ctx.scope, ctx.server)
+
+      stub_app_summary(%{
+        pageviews: 9,
+        uniques: 3,
+        series: [],
+        paths: [],
+        referrers: [],
+        utm: [],
+        stale: false
+      })
+
+      conn =
+        build_conn()
+        |> auth(ctx.token)
+        |> get(~p"/api/v1/apps/#{app.id}/analytics?range=28d")
+
+      data = json_response(conn, 200)["data"]
+      assert data["range"] == "28d"
+      assert data["pageviews"] == 9
+    end
+
     test "an invalid range falls back to 24h", ctx do
       app = TenancyFixtures.app_fixture(ctx.scope, ctx.server)
 

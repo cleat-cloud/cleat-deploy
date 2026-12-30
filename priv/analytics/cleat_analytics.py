@@ -19,38 +19,56 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
 SCRIPT_TAG = b'<script src="/cleat/a.js" defer></script>'
-SCRIPT_JS = (
-    b'(()=>{var K="_cleat_ft",last="";'
-    b'var send=function(p){try{var b=new Blob([JSON.stringify(p)],{type:"text/plain"});'
-    b'if(navigator.sendBeacon){navigator.sendBeacon("/cleat/a",b);}'
-    b'else{fetch("/cleat/a",{method:"POST",body:JSON.stringify(p),keepalive:true}).catch(function(){});}}catch(e){}};'
-    b'var utm=function(){try{var q=new URLSearchParams(location.search);'
-    b'return[q.get("utm_source")||"",q.get("utm_medium")||"",q.get("utm_campaign")||""];}'
-    b'catch(e){return["","",""];}};'
-    b'var TTL=2592000000;'
-    b'var extRef=function(){try{var r=document.referrer||"";if(!r){return "";}'
-    b'var h=new URL(r,location.href).hostname;if(h===location.hostname){return "";}'
-    b'return r;}catch(e){return document.referrer||"";}};'
-    b'var ft=function(){try{var now=Date.now(),raw=localStorage.getItem(K);'
-    b'if(raw){var v=JSON.parse(raw);if(v&&typeof v.t==="number"&&now-v.t<=TTL){return v;}'
-    b'localStorage.removeItem(K);}'
-    b'var u=utm(),ref=extRef(),v={r:ref,s:u[0],m:u[1],c:u[2],t:now};'
-    b'if(ref||u[0]||u[1]||u[2]){localStorage.setItem(K,JSON.stringify(v));return v;}'
-    b'return null;}catch(e){return null;}};'
-    b'var pv=function(){var h=location.href;if(h===last){return;}'
-    b'var ref=last||document.referrer||"";last=h;send({n:"pageview",u:h,r:ref});};'
-    b'window.cleat=function(kind,name,props){if(kind!=="event"||!name){return;}'
-    b'var v=ft(),p={n:"event",e:String(name),p:props||{},u:location.href};'
-    b'if(v){p.ft=v;}send(p);};'
-    b'if(!window.__cleatInit){window.__cleatInit=1;'
-    b'var wrap=function(m){var o=history[m];if(!o){return;}'
-    b'history[m]=function(){var r=o.apply(this,arguments);setTimeout(pv,0);return r;};};'
-    b'wrap("pushState");wrap("replaceState");'
-    b'window.addEventListener("popstate",pv);'
-    b'window.addEventListener("phx:page-loading-stop",pv);'
-    b'window.addEventListener("pageshow",function(e){if(e.persisted){last="";pv();}});'
-    b'ft();pv();}})();'
-)
+
+
+def script_js(cookie_domain=""):
+    domain = json.dumps(cookie_domain or "")
+    return (
+        b'(()=>{var K="_cleat_ft",last="",CD='
+        + domain.encode()
+        + b';'
+        b'var send=function(p){try{var b=new Blob([JSON.stringify(p)],{type:"text/plain"});'
+        b'if(navigator.sendBeacon){navigator.sendBeacon("/cleat/a",b);}'
+        b'else{fetch("/cleat/a",{method:"POST",body:JSON.stringify(p),keepalive:true}).catch(function(){});}}catch(e){}};'
+        b'var utm=function(){try{var q=new URLSearchParams(location.search);'
+        b'return[q.get("utm_source")||"",q.get("utm_medium")||"",q.get("utm_campaign")||""];}'
+        b'catch(e){return["","",""];}};'
+        b'var TTL=2592000000;'
+        b'var path=function(p){p=p||"/";if(p.length>1&&p.charAt(p.length-1)==="/"){p=p.replace(/\\/+$/,"")||"/";}return p.slice(0,512)||"/";};'
+        b'var extRef=function(){try{var r=document.referrer||"";if(!r){return "";}'
+        b'var h=new URL(r,location.href).hostname;if(h===location.hostname){return "";}'
+        b'return r;}catch(e){return document.referrer||"";}};'
+        b'var ck=function(){try{var ps=document.cookie?document.cookie.split("; "):[];'
+        b'for(var i=0;i<ps.length;i++){var j=ps[i].indexOf("=");'
+        b'if(j>0&&ps[i].slice(0,j)===K){return decodeURIComponent(ps[i].slice(j+1));}}}catch(e){}return "";};'
+        b'var parse=function(raw){try{var v=JSON.parse(raw||"");return(v&&typeof v.t==="number")?v:null;}catch(e){return null;}};'
+        b'var save=function(v){try{if(v){var s=JSON.stringify(v);localStorage.setItem(K,s);'
+        b'document.cookie=K+"="+encodeURIComponent(s)+"; Max-Age="+(TTL/1000)+"; path=/; SameSite=Lax"+(CD?"; Domain="+CD:"")+(location.protocol==="https:"?"; Secure":"");}'
+        b'else{localStorage.removeItem(K);document.cookie=K+"=; Max-Age=0; path=/; SameSite=Lax"+(CD?"; Domain="+CD:"");}}catch(e){}};'
+        b'var ft=function(){try{var now=Date.now(),raw=localStorage.getItem(K),v=parse(raw);'
+        b'if(!v){v=parse(ck());}'
+        b'if(v&&now-v.t<=TTL){return v;}'
+        b'if(v){save(null);}'
+        b'var u=utm(),ref=extRef(),v={r:ref,s:u[0],m:u[1],c:u[2],l:path(location.pathname),t:now};'
+        b'if(ref||u[0]||u[1]||u[2]){save(v);return v;}'
+        b'return null;}catch(e){return null;}};'
+        b'var pv=function(){var h=location.href;if(h===last){return;}'
+        b'var ref=last||document.referrer||"";last=h;send({n:"pageview",u:h,r:ref});};'
+        b'window.cleat=function(kind,name,props){if(kind!=="event"||!name){return;}'
+        b'var v=ft(),p={n:"event",e:String(name),p:props||{},u:location.href};'
+        b'if(v){p.ft=v;}send(p);};'
+        b'if(!window.__cleatInit){window.__cleatInit=1;'
+        b'var wrap=function(m){var o=history[m];if(!o){return;}'
+        b'history[m]=function(){var r=o.apply(this,arguments);setTimeout(pv,0);return r;};};'
+        b'wrap("pushState");wrap("replaceState");'
+        b'window.addEventListener("popstate",pv);'
+        b'window.addEventListener("phx:page-loading-stop",pv);'
+        b'window.addEventListener("pageshow",function(e){if(e.persisted){last="";pv();}});'
+        b'ft();pv();}})();'
+    )
+
+
+SCRIPT_JS = script_js()
 PATH_MAX = 512
 UTM_MAX = 128
 PROPS_MAX = 512
@@ -97,7 +115,8 @@ CREATE TABLE IF NOT EXISTS hits (
   utm_campaign TEXT NOT NULL DEFAULT '',
   visitor_hash TEXT NOT NULL,
   name TEXT NOT NULL,
-  props TEXT NOT NULL DEFAULT ''
+  props TEXT NOT NULL DEFAULT '',
+  landing TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS hits_host_ts ON hits(host, ts);
 
@@ -157,6 +176,23 @@ CREATE TABLE IF NOT EXISTS daily_events (
   count INTEGER NOT NULL,
   PRIMARY KEY (day, host, name, referrer, utm_source, utm_medium, utm_campaign)
 );
+
+CREATE TABLE IF NOT EXISTS daily_landing_visits (
+  day TEXT NOT NULL,
+  host TEXT NOT NULL,
+  landing TEXT NOT NULL,
+  visits INTEGER NOT NULL,
+  PRIMARY KEY (day, host, landing)
+);
+
+CREATE TABLE IF NOT EXISTS daily_landing_events (
+  day TEXT NOT NULL,
+  host TEXT NOT NULL,
+  landing TEXT NOT NULL,
+  name TEXT NOT NULL,
+  count INTEGER NOT NULL,
+  PRIMARY KEY (day, host, landing, name)
+);
 """
 
 EVENT_NAME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$")
@@ -185,6 +221,14 @@ def normalize_path_pattern(path):
         else:
             out.append(part)
     return "/".join(out)
+
+
+def normalize_landing(value):
+    """Landing path without query string, capped and pattern-normalized."""
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    pattern = normalize_path_pattern(normalize_path(value.strip()))
+    return pattern[:PATH_MAX]
 
 
 def normalize_event_name(value):
@@ -279,6 +323,57 @@ def _host_info(hosts, resolved):
     return info if isinstance(info, dict) else {}
 
 
+# Second-level public suffixes that need three labels to reach the root domain.
+MULTI_LABEL_SUFFIXES = frozenset(
+    {
+        "com.br", "net.br", "org.br", "gov.br", "edu.br", "art.br", "blog.br",
+        "eco.br", "emp.br", "ind.br", "inf.br", "med.br", "mp.br", "tur.br",
+        "tv.br", "co.uk", "org.uk", "me.uk", "ac.uk", "com.ar", "com.mx",
+        "com.co", "com.pe", "com.cl", "com.pt", "com.es", "com.au", "com.ca",
+        "co.jp", "co.nz", "co.za",
+    }
+)
+
+
+def registrable_domain(host):
+    key = canonical_host(host)
+    if not key or "." not in key or re.match(r"^[\d.]+$", key):
+        return ""
+    labels = key.split(".")
+    if len(labels) < 2:
+        return ""
+    last_two = ".".join(labels[-2:])
+    if last_two in MULTI_LABEL_SUFFIXES:
+        return ".".join(labels[-3:]) if len(labels) >= 3 else ""
+    return last_two
+
+
+def cookie_domain_for(host, hosts):
+    """Root cookie domain when >1 app shares the host's registrable domain."""
+    key = canonical_host(host)
+    if not key or not isinstance(hosts, dict):
+        return ""
+    info = _host_info(hosts, resolve_host(key, hosts))
+    override = info.get("cookie_domain")
+    if isinstance(override, str) and override.strip():
+        return override.strip()
+    root = registrable_domain(key)
+    if not root:
+        return ""
+    folded = {canonical_host(name): name for name in hosts}
+    if root not in folded:
+        return ""
+    slugs = set()
+    for name in folded:
+        if name == root or name.endswith("." + root):
+            slug = _host_info(hosts, folded[name]).get("slug")
+            if isinstance(slug, str) and slug:
+                slugs.add(slug)
+    if len(slugs) < 2:
+        return ""
+    return "." + root
+
+
 def ignored_path(path, info):
     prefixes = info.get("ignore_prefixes") if isinstance(info, dict) else None
     if not isinstance(prefixes, list):
@@ -304,15 +399,21 @@ def _event_attribution(data, url):
     source = ft.get("s") if ft.get("s") is not None else ft.get("utm_source", "")
     medium = ft.get("m") if ft.get("m") is not None else ft.get("utm_medium", "")
     campaign = ft.get("c") if ft.get("c") is not None else ft.get("utm_campaign", "")
+    landing = ft.get("l") if ft.get("l") is not None else ft.get("landing", "")
     if not has_first_touch and not (source or medium or campaign):
         source, medium, campaign = utm_from(url)
+        if source or medium or campaign:
+            landing = normalize_path(url)
     if not isinstance(referrer, str):
         referrer = ""
+    if not isinstance(landing, str):
+        landing = ""
     return (
         referrer,
         _utm_one([source]),
         _utm_one([medium]),
         _utm_one([campaign]),
+        normalize_landing(landing),
     )
 
 
@@ -358,12 +459,19 @@ def parse_event(*, host, payload, hosts, salt, ip, ua, day):
             "visitor_hash": visitor_hash(salt, ip, ua, resolved, day),
             "name": "pageview",
             "props": "",
+            "landing": "",
         }
     if kind == "event":
         event_name = normalize_event_name(data.get("e"))
         if not event_name or event_name == "pageview":
             return None
-        referrer, utm_source, utm_medium, utm_campaign = _event_attribution(data, url)
+        (
+            referrer,
+            utm_source,
+            utm_medium,
+            utm_campaign,
+            landing,
+        ) = _event_attribution(data, url)
         return {
             "host": resolved,
             "path": path,
@@ -375,6 +483,7 @@ def parse_event(*, host, payload, hosts, salt, ip, ua, day):
             "visitor_hash": visitor_hash(salt, ip, ua, resolved, day),
             "name": event_name,
             "props": serialize_props(data.get("p")),
+            "landing": landing,
         }
     return None
 
@@ -401,6 +510,10 @@ class Store:
             self.conn.execute(
                 "ALTER TABLE hits ADD COLUMN props TEXT NOT NULL DEFAULT ''"
             )
+        if "landing" not in cols:
+            self.conn.execute(
+                "ALTER TABLE hits ADD COLUMN landing TEXT NOT NULL DEFAULT ''"
+            )
         rows = self.conn.execute(
             "SELECT rowid, path FROM hits WHERE norm_path = ''"
         ).fetchall()
@@ -423,14 +536,15 @@ class Store:
         name,
         norm_path="",
         props="",
+        landing="",
     ):
         with self._lock:
             self.conn.execute(
                 """
                 INSERT INTO hits (
                   ts, host, path, norm_path, referrer, utm_source, utm_medium,
-                  utm_campaign, visitor_hash, name, props
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  utm_campaign, visitor_hash, name, props, landing
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     int(ts),
@@ -444,6 +558,7 @@ class Store:
                     visitor_hash,
                     name,
                     props or "",
+                    normalize_landing(landing),
                 ),
             )
             self.conn.commit()
@@ -458,8 +573,8 @@ class Store:
 
     def visited(self, now_ts, range_key, hosts, limit=20):
         hosts = hosts or {}
-        if range_key == "90d":
-            start_day = _day_ago(now_ts, 90)
+        if range_key in ("28d", "90d"):
+            start_day = _day_ago(now_ts, _range_days(range_key))
             with self._lock:
                 rows = self.conn.execute(
                     """
@@ -504,8 +619,8 @@ class Store:
         resolved = resolve_host(host, hosts or {}) or canonical_host(host) or host
         now_ts = int(now_ts)
         alerts = self._alerts_24h(resolved, now_ts)
-        if range_key == "90d":
-            return self._app_summary_rollup(resolved, now_ts, alerts)
+        if range_key in ("28d", "90d"):
+            return self._app_summary_rollup(resolved, now_ts, alerts, range_key)
         since = now_ts - _range_seconds(range_key)
         hourly = range_key != "7d"
         with self._lock:
@@ -613,6 +728,28 @@ class Store:
                 """,
                 (resolved, since),
             ).fetchall()
+            landing_visit_rows = self.conn.execute(
+                """
+                SELECT CASE WHEN norm_path != '' THEN norm_path ELSE path END AS p,
+                       COUNT(*)
+                FROM hits
+                WHERE name = 'pageview' AND host = ? AND ts >= ?
+                  AND (utm_source != '' OR utm_medium != '' OR utm_campaign != ''
+                       OR (referrer != '' AND referrer != ?))
+                GROUP BY p
+                """,
+                (resolved, since, INTERNAL_REFERRER),
+            ).fetchall()
+            landing_event_rows = self.conn.execute(
+                """
+                SELECT landing, name, COUNT(*)
+                FROM hits
+                WHERE name IN ('signup_started', 'signup_completed', 'signup_failed')
+                  AND landing != '' AND host = ? AND ts >= ?
+                GROUP BY landing, name
+                """,
+                (resolved, since),
+            ).fetchall()
         previous = self._previous_raw(resolved, now_ts, range_key)
         return {
             "pageviews": int(pageviews or 0),
@@ -623,6 +760,7 @@ class Store:
             "utm": utm,
             "events": events,
             "funnel": _build_funnel(visit_rows, event_rows),
+            "landings": _build_landing_funnel(landing_visit_rows, landing_event_rows),
             "previous": previous,
             "alerts": alerts,
         }
@@ -668,8 +806,9 @@ class Store:
             alerts.append({"rule": "signup_incomplete", "count": started})
         return alerts
 
-    def _app_summary_rollup(self, host, now_ts, alerts=None):
-        start_day = _day_ago(now_ts, 90)
+    def _app_summary_rollup(self, host, now_ts, alerts=None, range_key="90d"):
+        days = _range_days(range_key)
+        start_day = _day_ago(now_ts, days)
         with self._lock:
             pageviews, uniques = self.conn.execute(
                 """
@@ -770,7 +909,25 @@ class Store:
                 """,
                 (host, start_day),
             ).fetchall()
-        previous = self._previous_rollup_for_host(host, now_ts, 180, 90)
+            landing_visit_rows = self.conn.execute(
+                """
+                SELECT landing, SUM(visits)
+                FROM daily_landing_visits
+                WHERE host = ? AND day >= ?
+                GROUP BY landing
+                """,
+                (host, start_day),
+            ).fetchall()
+            landing_event_rows = self.conn.execute(
+                """
+                SELECT landing, name, SUM(count)
+                FROM daily_landing_events
+                WHERE host = ? AND day >= ?
+                GROUP BY landing, name
+                """,
+                (host, start_day),
+            ).fetchall()
+        previous = self._previous_rollup_for_host(host, now_ts, days * 2, days)
         return {
             "pageviews": int(pageviews or 0),
             "uniques": int(uniques or 0),
@@ -780,6 +937,7 @@ class Store:
             "utm": utm,
             "events": events,
             "funnel": _build_funnel(visit_rows, event_rows),
+            "landings": _build_landing_funnel(landing_visit_rows, landing_event_rows),
             "previous": previous,
             "alerts": alerts or [],
         }
@@ -815,6 +973,8 @@ class Store:
                 "daily_utm",
                 "daily_attribution",
                 "daily_events",
+                "daily_landing_visits",
+                "daily_landing_events",
             ):
                 self.conn.execute(f"DELETE FROM {table} WHERE day < ?", (rollup_day,))
             self.conn.commit()
@@ -948,6 +1108,42 @@ class Store:
             """,
             (fresh_after,),
         )
+        self.conn.execute(
+            """
+            INSERT INTO daily_landing_visits (day, host, landing, visits)
+            SELECT strftime('%Y-%m-%d', ts, 'unixepoch') AS day,
+                   host,
+                   CASE WHEN norm_path != '' THEN norm_path ELSE path END AS landing,
+                   COUNT(*)
+            FROM hits
+            WHERE name = 'pageview'
+              AND (utm_source != '' OR utm_medium != '' OR utm_campaign != ''
+                   OR (referrer != '' AND referrer != ?))
+            GROUP BY day, host, landing
+            ON CONFLICT(day, host, landing) DO UPDATE SET
+              visits = excluded.visits
+            WHERE excluded.day > ?
+            """,
+            (INTERNAL_REFERRER, fresh_after),
+        )
+        self.conn.execute(
+            """
+            INSERT INTO daily_landing_events (day, host, landing, name, count)
+            SELECT strftime('%Y-%m-%d', ts, 'unixepoch') AS day,
+                   host,
+                   landing,
+                   name,
+                   COUNT(*)
+            FROM hits
+            WHERE name IN ('signup_started', 'signup_completed', 'signup_failed')
+              AND landing != ''
+            GROUP BY day, host, landing, name
+            ON CONFLICT(day, host, landing, name) DO UPDATE SET
+              count = excluded.count
+            WHERE excluded.day > ?
+            """,
+            (fresh_after,),
+        )
 
     def _db_size(self):
         size = 0
@@ -1039,12 +1235,68 @@ def _build_funnel(visit_rows, event_rows):
     return rows[:20]
 
 
-def _range_seconds(range_key):
+def _build_landing_funnel(visit_rows, event_rows):
+    data = {}
+
+    def row_for(landing):
+        row = data.get(landing)
+        if row is None:
+            row = {
+                "landing": landing,
+                "visits": 0,
+                "signup_started": 0,
+                "signup_completed": 0,
+                "signup_failed": 0,
+            }
+            data[landing] = row
+        return row
+
+    for landing, n in visit_rows:
+        landing = landing or ""
+        if not landing:
+            continue
+        row_for(landing)["visits"] += int(n or 0)
+    for landing, name, n in event_rows:
+        landing = landing or ""
+        if not landing or name not in (
+            "signup_started",
+            "signup_completed",
+            "signup_failed",
+        ):
+            continue
+        row_for(landing)[name] += int(n or 0)
+    rows = [
+        row
+        for row in data.values()
+        if row["visits"] > 0
+        or row["signup_started"] > 0
+        or row["signup_completed"] > 0
+        or row["signup_failed"] > 0
+    ]
+    rows.sort(
+        key=lambda row: (
+            row["signup_completed"],
+            row["signup_started"],
+            row["visits"],
+            row["landing"],
+        ),
+        reverse=True,
+    )
+    return rows[:20]
+
+
+def _range_days(range_key):
     if range_key == "7d":
-        return 7 * 86400
+        return 7
+    if range_key == "28d":
+        return 28
     if range_key == "90d":
-        return 90 * 86400
-    return 86400
+        return 90
+    return 1
+
+
+def _range_seconds(range_key):
+    return _range_days(range_key) * 86400
 
 
 def _day_ago(now_ts, days):
@@ -1056,7 +1308,7 @@ def _day_ago(now_ts, days):
 def _query_range(query):
     values = parse_qs(query).get("range") or ["24h"]
     key = values[0]
-    if key not in ("24h", "7d", "90d"):
+    if key not in ("24h", "7d", "28d", "90d"):
         return "24h"
     return key
 
@@ -1225,9 +1477,11 @@ class AnalyticsHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         if path == "/cleat/a.js":
+            hosts = self._hosts()
+            domain = cookie_domain_for(self.headers.get("Host"), hosts)
             self._send(
                 200,
-                SCRIPT_JS,
+                script_js(domain),
                 "application/javascript",
                 extra={"Cache-Control": "public, max-age=3600"},
             )
@@ -1268,6 +1522,11 @@ class AnalyticsHandler(BaseHTTPRequestHandler):
                         "paths": [],
                         "referrers": [],
                         "utm": [],
+                        "events": [],
+                        "funnel": [],
+                        "landings": [],
+                        "previous": {"pageviews": 0, "uniques": 0},
+                        "alerts": [],
                     }
                 )
             return

@@ -45,33 +45,47 @@ defmodule CleatDeploy.Analytics.Health do
   end
 
   defp broken_on_server({_server_id, [first | _] = server_apps}) do
-    counts = AccessCounts.request_counts(Map.get(first, :server))
+    counts = AccessCounts.html_traffic(Map.get(first, :server))
 
     server_apps
-    |> Enum.map(fn app -> {app, app_requests(app, counts)} end)
-    |> Enum.filter(fn {_app, requests} -> requests > 0 end)
+    |> Enum.map(fn app -> {app, app_traffic(app, counts)} end)
+    |> Enum.filter(fn {_app, traffic} -> traffic.human > 0 end)
     |> Enum.flat_map(&broken_row/1)
   end
 
-  defp broken_row({app, requests}) do
+  defp broken_row({app, traffic}) do
     summary = Analytics.app_summary(app, "24h")
 
     if not summary.stale and summary.pageviews == 0 do
-      [%{app_id: app.id, slug: app.slug, name: app.name, requests: requests}]
+      [
+        %{
+          app_id: app.id,
+          slug: app.slug,
+          name: app.name,
+          requests: traffic.human,
+          human_requests: traffic.human,
+          bot_requests: traffic.bot
+        }
+      ]
     else
       []
     end
   end
 
-  defp app_requests(%{host: host}, counts) when is_binary(host) do
+  defp app_traffic(%{host: host}, counts) when is_binary(host) do
     host
     |> String.split(",")
-    |> Enum.reduce(0, fn value, acc ->
-      acc + Map.get(counts, normalize_host(value), 0)
+    |> Enum.reduce(%{human: 0, bot: 0}, fn value, acc ->
+      traffic = Map.get(counts, normalize_host(value), %{human: 0, bot: 0})
+
+      %{
+        human: acc.human + Map.get(traffic, :human, 0),
+        bot: acc.bot + Map.get(traffic, :bot, 0)
+      }
     end)
   end
 
-  defp app_requests(_app, _counts), do: 0
+  defp app_traffic(_app, _counts), do: %{human: 0, bot: 0}
 
   defp normalize_host(host) do
     host

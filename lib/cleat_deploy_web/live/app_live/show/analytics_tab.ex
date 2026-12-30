@@ -65,7 +65,7 @@ defmodule CleatDeployWeb.AppLive.Show.AnalyticsTab do
 
       <div class="flex flex-wrap items-center gap-1">
         <.link
-          :for={range <- ~w(24h 7d 90d)}
+          :for={range <- ~w(24h 7d 28d 90d)}
           id={"analytics-range-#{range}"}
           patch={~p"/apps/#{@app.id}?#{[tab: "analytics", range: range]}"}
           class={[
@@ -93,7 +93,7 @@ defmodule CleatDeployWeb.AppLive.Show.AnalyticsTab do
         >
           <p class="font-medium">Coleta quebrada</p>
           <p>
-            Há tráfego no access log nas últimas 24h, mas o sidecar registrou 0 pageviews.
+            Há tráfego HTML humano no access log nas últimas 24h, mas o sidecar registrou 0 pageviews.
             Verifique a injeção do script e o proxy do sidecar.
           </p>
         </div>
@@ -183,6 +183,34 @@ defmodule CleatDeployWeb.AppLive.Show.AnalyticsTab do
                 <tr :for={row <- @analytics_summary.funnel}>
                   <td class="text-xs text-hd-text">{funnel_origin(row)}</td>
                   <td class="text-xs text-hd-muted">{funnel_utm(row)}</td>
+                  <td class="tabular-nums text-xs text-hd-muted">{row.visits}</td>
+                  <td class="tabular-nums text-xs text-hd-muted">{row.signup_started}</td>
+                  <td class="tabular-nums text-xs text-hd-muted">{row.signup_completed}</td>
+                  <td class="tabular-nums text-xs text-hd-muted">{row.signup_failed}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div :if={@analytics_summary.landings != []} class="space-y-2">
+          <h4 class="text-xs text-hd-muted">
+            Landing pages · signup funnel
+          </h4>
+          <div class="overflow-hidden rounded-lg border border-hd-border">
+            <table id="analytics-landings" class="paas-table w-full text-left font-mono">
+              <thead>
+                <tr>
+                  <th>Landing</th>
+                  <th>Visits</th>
+                  <th>Started</th>
+                  <th>Completed</th>
+                  <th>Failed</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :for={row <- @analytics_summary.landings}>
+                  <td class="text-xs text-hd-text">{row.landing}</td>
                   <td class="tabular-nums text-xs text-hd-muted">{row.visits}</td>
                   <td class="tabular-nums text-xs text-hd-muted">{row.signup_started}</td>
                   <td class="tabular-nums text-xs text-hd-muted">{row.signup_completed}</td>

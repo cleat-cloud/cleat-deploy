@@ -27,6 +27,94 @@ defmodule CleatDeploy.Servers.AccessCountsTest do
     refute Map.has_key?(counts, "nfe.gestaobem.com:443")
   end
 
+  test "counts human vs bot HTML requests and ignores assets, HEAD and JSON" do
+    path =
+      Path.join(System.tmp_dir!(), "cleat-access-html-#{System.unique_integer([:positive])}.log")
+
+    now = System.os_time(:second)
+
+    rows = [
+      %{
+        ts: now,
+        request: %{
+          host: "www.purplestock.com.br",
+          method: "GET",
+          uri: "/?utm=x",
+          headers: %{"User-Agent" => ["Mozilla/5.0 Chrome/120 Safari/537.36"]}
+        },
+        resp_headers: %{"Content-Type" => ["text/html; charset=utf-8"]}
+      },
+      %{
+        ts: now,
+        request: %{
+          host: "www.purplestock.com.br",
+          method: "GET",
+          uri: "/",
+          headers: %{"User-Agent" => ["Mozilla/5.0 (compatible; Googlebot/2.1)"]}
+        },
+        resp_headers: %{"Content-Type" => ["text/html; charset=utf-8"]}
+      },
+      %{
+        ts: now,
+        request: %{
+          host: "www.purplestock.com.br",
+          method: "GET",
+          uri: "/",
+          headers: %{"User-Agent" => ["curl/8.4.0"]}
+        },
+        resp_headers: %{"Content-Type" => ["text/html; charset=utf-8"]}
+      },
+      %{
+        ts: now,
+        request: %{
+          host: "www.purplestock.com.br",
+          method: "GET",
+          uri: "/api/me",
+          headers: %{"User-Agent" => ["Mozilla/5.0 Chrome/120 Safari/537.36"]}
+        },
+        resp_headers: %{"Content-Type" => ["application/json"]}
+      },
+      %{
+        ts: now,
+        request: %{
+          host: "www.purplestock.com.br",
+          method: "GET",
+          uri: "/app.js",
+          headers: %{"User-Agent" => ["Mozilla/5.0 Chrome/120 Safari/537.36"]}
+        }
+      },
+      %{
+        ts: now,
+        request: %{
+          host: "app.purplestock.com.br",
+          method: "GET",
+          uri: "/",
+          headers: %{"User-Agent" => ["Mozilla/5.0 Chrome/120 Safari/537.36"]}
+        },
+        resp_headers: %{"Content-Type" => ["text/html"]}
+      }
+    ]
+
+    File.write!(path, Enum.map_join(rows, "\n", &jason/1) <> "\n")
+    previous = Application.get_env(:cleat_deploy, :caddy_access_log_path)
+    Application.put_env(:cleat_deploy, :caddy_access_log_path, path)
+
+    on_exit(fn ->
+      File.rm(path)
+
+      if previous do
+        Application.put_env(:cleat_deploy, :caddy_access_log_path, previous)
+      else
+        Application.delete_env(:cleat_deploy, :caddy_access_log_path)
+      end
+    end)
+
+    counts = AccessCounts.html_traffic(%{})
+
+    assert counts["www.purplestock.com.br"] == %{human: 1, bot: 2}
+    assert counts["app.purplestock.com.br"] == %{human: 1, bot: 0}
+  end
+
   test "ranks apps by summed hosts and drops unknown traffic" do
     scope = TenancyFixtures.scope_fixture()
     server = TenancyFixtures.server_fixture(scope)

@@ -13,6 +13,13 @@ defmodule CleatDeploy.Servers.AccessCounts do
   @default_log "/var/log/caddy/access.log"
   @window_s 86_400
   @limit 8
+  @bot_ua_fragments ~w(
+    bot spider crawler crawl slurp bingpreview facebookexternalhit embedly
+    curl wget python-requests python-urllib go-http-client okhttp httpclient
+    libwww uptimerobot pingdom statuscake betteruptime betterstack healthcheck
+    kube-probe elb-healthchecker googlehc consul monit zabbix nagios datadog
+    newrelic site24x7 freshping checkly headlesschrome phantomjs
+  )
 
   # Caddy 2.11 rejects `servers { logs { default_logger_name … } }` in the
   # Caddyfile (`unrecognized servers option 'logs'`). Access events are
@@ -162,6 +169,37 @@ defmodule CleatDeploy.Servers.AccessCounts do
   @doc "Raw 24h request counts by normalized host for a server."
   def request_counts(server), do: host_counts(server)
 
+  @doc """
+  Human vs bot HTML request counts by normalized host (24h).
+
+  Only GET page paths with an HTML response (or no response content-type in
+  older log fixtures) are counted. Missing or bot-like user-agents count as bot.
+  """
+  def html_traffic(server) do
+    case Application.get_env(:cleat_deploy, :caddy_access_log_path) do
+      path when is_binary(path) ->
+        read_html_traffic(path)
+
+      _ ->
+        if server && HostStats.local?(server), do: read_html_traffic(@default_log), else: %{}
+    end
+  end
+
+  @doc "Human HTML requests in 24h for one tenant app."
+  def human_requests_for_app(%Scope{tenant: tenant}, %{tenant_id: tenant_id} = app)
+      when tenant.id == tenant_id do
+    server = loaded_server(app)
+    traffic = html_traffic(server)
+
+    app
+    |> app_hosts()
+    |> Enum.reduce(0, fn host, acc ->
+      acc + Map.get(Map.get(traffic, host, %{}), :human, 0)
+    end)
+  end
+
+  def human_requests_for_app(%Scope{}, _app), do: 0
+
   def for_server(_scope, nil), do: []
 
   def for_server(%Scope{tenant: tenant}, server) do
@@ -227,6 +265,89 @@ defmodule CleatDeploy.Servers.AccessCounts do
       %{}
     end
   end
+
+  defp read_html_traffic(path) do
+    if File.exists?(path) do
+      since = System.os_time(:second) - @window_s
+
+      path
+      |> File.stream!()
+      |> Enum.reduce(%{}, fn line, acc -> add_html_line(acc, line, since) end)
+    else
+      %{}
+    end
+  end
+
+  defp add_html_line(acc, line, since) do
+    case Jason.decode(line) do
+      {:ok, %{"request" => request} = row} when is_map(request) ->
+        if in_window?(row, since), do: maybe_count_html(acc, row, request), else: acc
+
+      _ ->
+        acc
+    end
+  end
+
+  defp maybe_count_html(acc, row, %{"host" => host, "method" => "GET", "uri" => uri} = request)
+       when is_binary(host) and host != "" and is_binary(uri) do
+    path = strip_query(uri)
+
+    if page_path?(path) and html_response?(row) do
+      kind = if bot_ua?(user_agent(request)), do: :bot, else: :human
+      key = normalize_host(host)
+
+      Map.update(acc, key, bump_traffic(%{human: 0, bot: 0}, kind), fn counts ->
+        bump_traffic(counts, kind)
+      end)
+    else
+      acc
+    end
+  end
+
+  defp maybe_count_html(acc, _row, _request), do: acc
+
+  defp bump_traffic(counts, :human), do: Map.update(counts, :human, 1, &(&1 + 1))
+  defp bump_traffic(counts, :bot), do: Map.update(counts, :bot, 1, &(&1 + 1))
+
+  defp html_response?(row) do
+    case response_content_type(row) do
+      nil -> true
+      value -> String.starts_with?(String.downcase(value), "text/html")
+    end
+  end
+
+  defp response_content_type(row) do
+    headers =
+      Map.get(row, "resp_headers") ||
+        get_in(row, ["response", "headers"]) ||
+        %{}
+
+    header_value(headers, "content-type")
+  end
+
+  defp user_agent(request) do
+    headers = Map.get(request, "headers") || %{}
+    header_value(headers, "user-agent") || ""
+  end
+
+  defp header_value(headers, wanted) when is_map(headers) do
+    Enum.find_value(headers, fn {key, value} ->
+      if String.downcase(to_string(key)) == wanted, do: header_text(value)
+    end)
+  end
+
+  defp header_value(_headers, _wanted), do: nil
+
+  defp header_text([value | _]) when is_binary(value), do: value
+  defp header_text(value) when is_binary(value), do: value
+  defp header_text(_value), do: nil
+
+  defp bot_ua?(ua) when is_binary(ua) and ua != "" do
+    down = String.downcase(ua)
+    Enum.any?(@bot_ua_fragments, &String.contains?(down, &1))
+  end
+
+  defp bot_ua?(_ua), do: true
 
   defp path_counts(app, since) do
     case Application.get_env(:cleat_deploy, :caddy_access_log_path) do
@@ -318,6 +439,7 @@ defmodule CleatDeploy.Servers.AccessCounts do
   defp range_seconds("24h"), do: 86_400
   defp range_seconds("1d"), do: 86_400
   defp range_seconds("7d"), do: 604_800
+  defp range_seconds("28d"), do: 2_419_200
   defp range_seconds("90d"), do: 7_776_000
   defp range_seconds(_), do: 86_400
 

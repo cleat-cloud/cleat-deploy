@@ -309,7 +309,31 @@ defmodule CleatDeploy.SignalsTest do
 
       File.write!(
         path,
-        Jason.encode!(%{ts: System.os_time(:second), request: %{host: ctx.app.host}}) <> "\n"
+        Jason.encode!(%{
+          ts: System.os_time(:second),
+          request: %{
+            host: ctx.app.host,
+            method: "GET",
+            uri: "/",
+            headers: %{
+              "User-Agent" => [
+                "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/120 Safari/537.36"
+              ]
+            }
+          },
+          resp_headers: %{"Content-Type" => ["text/html; charset=utf-8"]}
+        }) <>
+          "\n" <>
+          Jason.encode!(%{
+            ts: System.os_time(:second),
+            request: %{
+              host: ctx.app.host,
+              method: "GET",
+              uri: "/",
+              headers: %{"User-Agent" => ["Mozilla/5.0 (compatible; bingbot/2.0)"]}
+            },
+            resp_headers: %{"Content-Type" => ["text/html; charset=utf-8"]}
+          }) <> "\n"
       )
 
       previous = Application.get_env(:cleat_deploy, :caddy_access_log_path)
@@ -330,6 +354,7 @@ defmodule CleatDeploy.SignalsTest do
       assert {:ok, [alert]} = Signals.evaluate_alerts(ctx.scope, now: now)
       assert alert.rule == "analytics_broken"
       assert alert.message =~ "0 pageviews"
+      assert alert.message =~ "1 requests HTML humanos vs 1 de bot"
     end
 
     test "acks a firing alert", ctx do

@@ -19,7 +19,20 @@ defmodule CleatDeploy.Analytics.HealthTest do
 
     File.write!(
       path,
-      Jason.encode!(%{ts: System.os_time(:second), request: %{host: "horasolar.com"}}) <> "\n"
+      Jason.encode!(%{
+        ts: System.os_time(:second),
+        request: %{
+          host: "horasolar.com",
+          method: "GET",
+          uri: "/",
+          headers: %{
+            "User-Agent" => [
+              "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/120 Safari/537.36"
+            ]
+          }
+        },
+        resp_headers: %{"Content-Type" => ["text/html; charset=utf-8"]}
+      }) <> "\n"
     )
 
     previous_log = Application.get_env(:cleat_deploy, :caddy_access_log_path)
@@ -45,6 +58,8 @@ defmodule CleatDeploy.Analytics.HealthTest do
     assert row.app_id == app.id
     assert row.slug == "hora-solar"
     assert row.requests == 1
+    assert row.human_requests == 1
+    assert row.bot_requests == 0
   end
 
   test "ignores apps with pageviews or stale summary", %{scope: scope} do
@@ -53,6 +68,58 @@ defmodule CleatDeploy.Analytics.HealthTest do
 
     Application.put_env(:cleat_deploy, :analytics_app_stub, summary(0, true))
     assert Health.broken(scope) == []
+  end
+
+  test "does not flag apps with only bot traffic and reports human vs bot evidence", %{
+    scope: scope
+  } do
+    path = Application.fetch_env!(:cleat_deploy, :caddy_access_log_path)
+    now = System.os_time(:second)
+
+    File.write!(
+      path,
+      Jason.encode!(%{
+        ts: now,
+        request: %{
+          host: "horasolar.com",
+          method: "GET",
+          uri: "/",
+          headers: %{"User-Agent" => ["Mozilla/5.0 (compatible; Googlebot/2.1)"]}
+        },
+        resp_headers: %{"Content-Type" => ["text/html"]}
+      }) <> "\n"
+    )
+
+    assert Health.broken(scope) == []
+
+    File.write!(
+      path,
+      Jason.encode!(%{
+        ts: now,
+        request: %{
+          host: "horasolar.com",
+          method: "GET",
+          uri: "/",
+          headers: %{"User-Agent" => ["curl/8.4.0"]}
+        },
+        resp_headers: %{"Content-Type" => ["text/html"]}
+      }) <>
+        "\n" <>
+        Jason.encode!(%{
+          ts: now,
+          request: %{
+            host: "horasolar.com",
+            method: "GET",
+            uri: "/",
+            headers: %{"User-Agent" => ["Mozilla/5.0 (X11) Firefox/121.0"]}
+          },
+          resp_headers: %{"Content-Type" => ["text/html"]}
+        }) <> "\n"
+    )
+
+    assert [row] = Health.broken(scope)
+    assert row.human_requests == 1
+    assert row.bot_requests == 1
   end
 
   defp summary(pageviews, stale) do

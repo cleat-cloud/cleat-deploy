@@ -67,9 +67,62 @@ class ParseTest(unittest.TestCase):
         self.assertIn("var TTL=2592000000", js)
         self.assertIn("localStorage.removeItem(K)", js)
         self.assertIn("if(ref||u[0]||u[1]||u[2])", js)
-        self.assertIn("typeof v.t===\"number\"", js)
+        self.assertIn('typeof v.t==="number"', js)
         self.assertIn("h===location.hostname", js)
         self.assertIn("if(v){p.ft=v;}", js)
+
+    def test_script_stores_cookie_and_landing(self):
+        js = ca.script_js(".purplestock.com.br").decode()
+        self.assertIn('CD=".purplestock.com.br"', js)
+        self.assertIn("document.cookie", js)
+        self.assertIn("SameSite=Lax", js)
+        self.assertIn("Domain=", js)
+        self.assertIn("l:path(location.pathname)", js)
+        self.assertIn("parse(ck())", js)
+        self.assertIn("Max-Age=", js)
+
+    def test_cookie_domain_only_for_shared_registrable_root(self):
+        hosts = {
+            "purplestock.com.br": {"slug": "purplestock-lp"},
+            "www.purplestock.com.br": {"slug": "purplestock-lp"},
+            "app.purplestock.com.br": {"slug": "purple-stock"},
+        }
+        self.assertEqual(
+            ca.cookie_domain_for("purplestock.com.br", hosts),
+            ".purplestock.com.br",
+        )
+        self.assertEqual(
+            ca.cookie_domain_for("app.purplestock.com.br", hosts),
+            ".purplestock.com.br",
+        )
+        self.assertEqual(ca.cookie_domain_for("app.purplestock.com.br", {}), "")
+        self.assertEqual(
+            ca.cookie_domain_for(
+                "nfe.gestaobem.com",
+                {
+                    "nfe.gestaobem.com": {"slug": "nfe"},
+                    "geo.gestaobem.com": {"slug": "geo"},
+                },
+            ),
+            "",
+        )
+        self.assertEqual(
+            ca.cookie_domain_for(
+                "www.example.com",
+                {
+                    "www.example.com": {"slug": "same"},
+                    "example.com": {"slug": "same"},
+                },
+            ),
+            "",
+        )
+        self.assertEqual(
+            ca.cookie_domain_for(
+                "app.example.com",
+                {"app.example.com": {"slug": "a", "cookie_domain": ".example.com"}},
+            ),
+            ".example.com",
+        )
 
     def test_ignored_prefix_drops_pageview(self):
         hosts = {
@@ -142,6 +195,7 @@ class ParseTest(unittest.TestCase):
                     "s": "news",
                     "m": "email",
                     "c": "launch",
+                    "l": "/compare/bling-vs-purple-stock?utm_source=secret",
                 },
             }
         ).encode()
@@ -162,6 +216,30 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(row["utm_campaign"], "launch")
         self.assertEqual(row["props"], '{"status":404}')
         self.assertEqual(row["path"], "/cadastro")
+        self.assertEqual(row["landing"], "/compare/bling-vs-purple-stock")
+
+    def test_event_landing_collapses_ids(self):
+        payload = json.dumps(
+            {
+                "n": "event",
+                "e": "signup_started",
+                "u": "https://nfe.gestaobem.com/cadastro",
+                "ft": {
+                    "s": "google",
+                    "l": "/projetos/76/dossie/?token=abc",
+                },
+            }
+        ).encode()
+        row = ca.parse_event(
+            host="nfe.gestaobem.com",
+            payload=payload,
+            hosts=HOSTS,
+            salt=b"x" * 32,
+            ip="1.1.1.1",
+            ua="ua",
+            day="2026-10-01",
+        )
+        self.assertEqual(row["landing"], "/projetos/:id/dossie")
 
     def test_server_side_event_via_loopback_host(self):
         payload = json.dumps(
@@ -410,6 +488,71 @@ class ParseTest(unittest.TestCase):
         finally:
             os.remove(path)
 
+    def test_rollup_28d_and_landing_funnel(self):
+        fd, path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        host = "nfe.gestaobem.com"
+        now = int(datetime(2026, 12, 29, 12, tzinfo=timezone.utc).timestamp())
+        old = now - 10 * 86400
+        prior = now - 40 * 86400
+        landing = "/compare/bling-vs-purple-stock"
+        try:
+            store = ca.Store(path)
+            store.insert_hit(
+                ts=old,
+                host=host,
+                path=landing,
+                referrer="www.google.com",
+                utm_source="google",
+                utm_medium="organic",
+                utm_campaign="",
+                visitor_hash="a",
+                name="pageview",
+            )
+            for name in ("signup_started", "signup_completed"):
+                store.insert_hit(
+                    ts=old + 30,
+                    host=host,
+                    path="/cadastro",
+                    referrer="www.google.com",
+                    utm_source="google",
+                    utm_medium="organic",
+                    utm_campaign="",
+                    visitor_hash="a",
+                    name=name,
+                    landing=landing,
+                )
+            store.insert_hit(
+                ts=prior,
+                host=host,
+                path="/",
+                referrer="",
+                utm_source="",
+                utm_medium="",
+                utm_campaign="",
+                visitor_hash="old",
+                name="pageview",
+            )
+            store.rollup_and_prune(now_ts=now)
+            summary = store.app_summary(host, "28d", now)
+            self.assertEqual(summary["pageviews"], 1)
+            self.assertEqual(summary["previous"], {"pageviews": 1, "uniques": 1})
+            self.assertEqual(
+                summary["landings"],
+                [
+                    {
+                        "landing": landing,
+                        "visits": 1,
+                        "signup_started": 1,
+                        "signup_completed": 1,
+                        "signup_failed": 0,
+                    }
+                ],
+            )
+            self.assertEqual(store.visited(now, "28d", {host: {"slug": "nfe"}})[0]["pageviews"], 1)
+        finally:
+            os.remove(path)
+
     def test_rollup_freezes_partial_raw_day(self):
         fd, path = tempfile.mkstemp(suffix=".db")
         os.close(fd)
@@ -635,6 +778,27 @@ class HttpTest(unittest.TestCase):
         self.assertIn("public", headers.get("Cache-Control", ""))
         self.assertIn("sendBeacon", body.decode())
 
+    def test_script_embeds_cookie_domain_for_shared_root(self):
+        hosts = {
+            "purplestock.com.br": {"slug": "purplestock-lp", "upstream": "127.0.0.1:9"},
+            "app.purplestock.com.br": {"slug": "purple-stock", "upstream": "127.0.0.1:9"},
+        }
+        with open(self.hosts_path, encoding="utf-8") as fh:
+            original = fh.read()
+        try:
+            with open(self.hosts_path, "w", encoding="utf-8") as fh:
+                json.dump(hosts, fh)
+            status, _, body = self._request(
+                "/cleat/a.js", host="app.purplestock.com.br"
+            )
+            self.assertEqual(status, 200)
+            text = body.decode()
+            self.assertIn('CD=".purplestock.com.br"', text)
+            self.assertIn("document.cookie", text)
+        finally:
+            with open(self.hosts_path, "w", encoding="utf-8") as fh:
+                fh.write(original)
+
     def test_collect_pageview(self):
         status = self._post_pageview()
         self.assertEqual(status, 204)
@@ -808,6 +972,80 @@ class HttpTest(unittest.TestCase):
         payload = json.loads(body)
         rules = {row["rule"]: row["count"] for row in payload["alerts"]}
         self.assertEqual(rules.get("signup_incomplete"), 1)
+
+    def test_summary_landing_page_funnel(self):
+        landing = "/compare/bling-vs-purple-stock"
+        self.assertEqual(
+            self._post_payload(
+                {
+                    "n": "pageview",
+                    "u": "https://nfe.gestaobem.com"
+                    + landing
+                    + "?utm_source=google&utm_medium=organic",
+                    "r": "https://www.google.com/search",
+                }
+            ),
+            204,
+        )
+        ft = {
+            "r": "https://www.google.com/search",
+            "s": "google",
+            "m": "organic",
+            "c": "",
+            "l": landing,
+        }
+        for name in ("signup_started", "signup_completed"):
+            self.assertEqual(
+                self._post_payload(
+                    {
+                        "n": "event",
+                        "e": name,
+                        "u": "https://nfe.gestaobem.com/cadastro",
+                        "ft": ft,
+                    }
+                ),
+                204,
+            )
+        status, _, body = self._request(
+            "/v1/apps/nfe.gestaobem.com?range=24h", host="127.0.0.1"
+        )
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        self.assertEqual(
+            payload["landings"],
+            [
+                {
+                    "landing": landing,
+                    "visits": 1,
+                    "signup_started": 1,
+                    "signup_completed": 1,
+                    "signup_failed": 0,
+                }
+            ],
+        )
+
+    def test_summary_accepts_28d(self):
+        now = int(time.time())
+        self.httpd.store.insert_hit(
+            ts=now - 10 * 86400,
+            host="nfe.gestaobem.com",
+            path="/",
+            referrer="",
+            utm_source="",
+            utm_medium="",
+            utm_campaign="",
+            visitor_hash="old",
+            name="pageview",
+        )
+        self.httpd.store.rollup_and_prune(now_ts=now)
+        status, _, body = self._request(
+            "/v1/apps/nfe.gestaobem.com?range=28d", host="127.0.0.1"
+        )
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        self.assertEqual(payload["pageviews"], 1)
+        self.assertIn("landings", payload)
+        self.assertEqual(len(payload["series"]), 1)
 
     def test_summary_previous_period(self):
         now = int(time.time())

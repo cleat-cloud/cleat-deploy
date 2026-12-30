@@ -65,7 +65,17 @@ defmodule CleatDeployWeb.AppLive.AnalyticsTest do
       path,
       Jason.encode!(%{
         ts: System.os_time(:second),
-        request: %{host: app.host, method: "GET", uri: "/"}
+        request: %{
+          host: app.host,
+          method: "GET",
+          uri: "/",
+          headers: %{
+            "User-Agent" => [
+              "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/120 Safari/537.36"
+            ]
+          }
+        },
+        resp_headers: %{"Content-Type" => ["text/html; charset=utf-8"]}
       }) <> "\n"
     )
 
@@ -97,6 +107,61 @@ defmodule CleatDeployWeb.AppLive.AnalyticsTest do
 
     assert has_element?(view, "#analytics-collection-broken")
     assert html =~ "Coleta quebrada"
+  end
+
+  test "does not show the collection broken banner for bot-only traffic", %{
+    conn: conn,
+    scope: scope,
+    server: server
+  } do
+    app = TenancyFixtures.app_fixture(scope, server, %{runtime: "phoenix", slug: "nfe-bot"})
+
+    path =
+      Path.join(
+        System.tmp_dir!(),
+        "cleat-analytics-bot-#{System.unique_integer([:positive])}.log"
+      )
+
+    File.write!(
+      path,
+      Jason.encode!(%{
+        ts: System.os_time(:second),
+        request: %{
+          host: app.host,
+          method: "GET",
+          uri: "/",
+          headers: %{"User-Agent" => ["Mozilla/5.0 (compatible; Googlebot/2.1)"]}
+        },
+        resp_headers: %{"Content-Type" => ["text/html; charset=utf-8"]}
+      }) <> "\n"
+    )
+
+    previous = Application.get_env(:cleat_deploy, :caddy_access_log_path)
+    Application.put_env(:cleat_deploy, :caddy_access_log_path, path)
+
+    Application.put_env(:cleat_deploy, :analytics_app_stub, %{
+      pageviews: 0,
+      uniques: 0,
+      series: [],
+      paths: [],
+      referrers: [],
+      utm: [],
+      stale: false
+    })
+
+    on_exit(fn ->
+      File.rm(path)
+      Application.delete_env(:cleat_deploy, :analytics_app_stub)
+
+      if previous do
+        Application.put_env(:cleat_deploy, :caddy_access_log_path, previous)
+      else
+        Application.delete_env(:cleat_deploy, :caddy_access_log_path)
+      end
+    end)
+
+    {:ok, view, _html} = live(conn, ~p"/apps/#{app.id}?tab=analytics")
+    refute has_element?(view, "#analytics-collection-broken")
   end
 
   test "toggle persists analytics_inject", %{conn: conn, scope: scope, server: server} do
@@ -134,6 +199,15 @@ defmodule CleatDeployWeb.AppLive.AnalyticsTest do
           signup_failed: 1
         }
       ],
+      landings: [
+        %{
+          landing: "/compare/bling-vs-purple-stock",
+          visits: 3,
+          signup_started: 2,
+          signup_completed: 1,
+          signup_failed: 0
+        }
+      ],
       alerts: [%{rule: "signup_failed", count: 1}],
       stale: false
     })
@@ -148,6 +222,8 @@ defmodule CleatDeployWeb.AppLive.AnalyticsTest do
     assert html =~ "signup_failed event"
     assert has_element?(view, "#analytics-events")
     assert has_element?(view, "#analytics-funnel")
+    assert has_element?(view, "#analytics-landings")
+    assert html =~ "/compare/bling-vs-purple-stock"
     assert html =~ "google / cpc / launch"
   after
     Application.delete_env(:cleat_deploy, :analytics_app_stub)
@@ -162,5 +238,11 @@ defmodule CleatDeployWeb.AppLive.AnalyticsTest do
     |> render_submit()
 
     assert Apps.get_app!(scope, app.id).analytics_ignore_prefixes == "/projetos,/admin"
+  end
+
+  test "analytics tab exposes 28d range", %{conn: conn, scope: scope, server: server} do
+    app = TenancyFixtures.app_fixture(scope, server, %{runtime: "phoenix", slug: "nfe-28d"})
+    {:ok, view, _html} = live(conn, ~p"/apps/#{app.id}?tab=analytics")
+    assert has_element?(view, "#analytics-range-28d")
   end
 end
