@@ -98,6 +98,11 @@ export TURSO_DATABASE_URL=libsql://build.turso.io
 mix local.hex --force
 mix local.rebar --force
 mix deps.get --only prod
+# Tailwind 0.5.x downloads its CLI with TLS depth: 2; the current GitHub
+# certificate chain needs more intermediates. Same workaround as Ssh.Phoenix.
+if [ -f deps/tailwind/lib/tailwind.ex ]; then
+  sed -i 's/depth: 2/depth: 4/' deps/tailwind/lib/tailwind.ex
+fi
 cleat_cpu_limit mix compile
 cleat_cpu_limit mix assets.setup
 cleat_cpu_limit mix assets.deploy
