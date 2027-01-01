@@ -11,7 +11,7 @@ defmodule CleatDeploy.Analytics.SummaryStub do
     stale: false
   }
 
-  def visited(_server) do
+  def visited(_server, _range, _limit) do
     rows = Application.get_env(:cleat_deploy, :analytics_visited_stub, [])
 
     if Application.get_env(:cleat_deploy, :analytics_visited_stale, false) do

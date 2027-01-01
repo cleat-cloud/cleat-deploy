@@ -106,6 +106,13 @@ defmodule CleatDeployWeb.PaasShell do
             label="Deploys"
           />
           <.nav_link
+            id="nav-analytics"
+            navigate={~p"/analytics"}
+            active?={@active_tab == :analytics}
+            icon="hero-chart-bar"
+            label="Analytics"
+          />
+          <.nav_link
             id="nav-signals"
             navigate={~p"/signals"}
             active?={@active_tab == :signals}
@@ -190,6 +197,14 @@ defmodule CleatDeployWeb.PaasShell do
               active?={@active_tab == :deployments}
               icon="hero-rocket-launch"
               label="Deploys"
+              compact
+            />
+            <.nav_link
+              id="nav-analytics-mobile"
+              navigate={~p"/analytics"}
+              active?={@active_tab == :analytics}
+              icon="hero-chart-bar"
+              label="Analytics"
               compact
             />
             <.nav_link
