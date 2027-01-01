@@ -549,7 +549,9 @@ class ParseTest(unittest.TestCase):
                     }
                 ],
             )
-            self.assertEqual(store.visited(now, "28d", {host: {"slug": "nfe"}})[0]["pageviews"], 1)
+            visited = store.visited(now, "28d", {host: {"slug": "nfe"}})
+            self.assertEqual(visited[0]["pageviews"], 1)
+            self.assertEqual(visited[0]["uniques"], 1)
         finally:
             os.remove(path)
 
@@ -838,6 +840,34 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(payload[0]["host"], "nfe.gestaobem.com")
         self.assertEqual(payload[0]["slug"], "nfe-facil")
         self.assertGreaterEqual(payload[0]["pageviews"], 1)
+        self.assertEqual(payload[0]["uniques"], 1)
+
+    def test_visited_honors_limit_and_defaults_to_top_20(self):
+        store = self.httpd.store
+        now = int(time.time())
+        for idx in range(25):
+            store.insert_hit(
+                ts=now,
+                host=f"host{idx}.example.com",
+                path="/",
+                referrer="",
+                utm_source="",
+                utm_medium="",
+                utm_campaign="",
+                visitor_hash=f"v{idx}",
+                name="pageview",
+            )
+        status, _, body = self._request("/v1/visited?range=24h", host="127.0.0.1")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(json.loads(body)), 20)
+        status, _, body = self._request(
+            "/v1/visited?range=24h&limit=50", host="127.0.0.1"
+        )
+        self.assertEqual(len(json.loads(body)), 25)
+        status, _, body = self._request(
+            "/v1/visited?range=24h&limit=3", host="127.0.0.1"
+        )
+        self.assertEqual(len(json.loads(body)), 3)
 
     def test_public_host_does_not_serve_visited(self):
         self.assertEqual(self._post_pageview(), 204)

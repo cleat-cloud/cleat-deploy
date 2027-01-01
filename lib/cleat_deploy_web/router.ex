@@ -135,6 +135,7 @@ defmodule CleatDeployWeb.Router do
       live "/apps/:id", AppLive.Show, :show
       live "/apps/:app_id/deployments", AppLive.Deployments, :index
       live "/deployments", DeploymentLive.Index, :index
+      live "/analytics", AnalyticsLive, :index
       live "/settings", SettingsLive, :index
       live "/signals", SignalsLive, :index
     end

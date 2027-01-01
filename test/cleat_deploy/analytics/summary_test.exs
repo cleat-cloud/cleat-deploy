@@ -6,8 +6,9 @@ defmodule CleatDeploy.Analytics.SummaryTest do
   alias CleatDeploy.Analytics.SummaryStub
 
   defmodule FakeHttp do
-    def visited(server) do
+    def visited(server, range, limit) do
       count(:visited)
+      send(self(), {:visited_args, range, limit})
       next(:visited, server)
     end
 
@@ -105,6 +106,19 @@ defmodule CleatDeploy.Analytics.SummaryTest do
     test "visited returns empty list on cold cache HTTP error", %{server: server} do
       Process.put({FakeHttp, :visited}, [{:error, :down}])
       assert {:ok, []} = Summary.visited(server)
+      assert_received {:visited_args, "24h", 20}
+    end
+
+    test "visited forwards range and limit and caches them apart", %{server: server} do
+      rows = [%{host: "nfe.gestaobem.com", slug: "nfe-facil", pageviews: 42, uniques: 7}]
+      Process.put({FakeHttp, :visited}, [{:ok, rows}, {:ok, []}, {:ok, rows}])
+
+      assert {:ok, ^rows} = Summary.visited(server, "28d", 200)
+      assert_received {:visited_args, "28d", 200}
+      assert {:ok, []} = Summary.visited(server, "7d", 20)
+      assert_received {:visited_args, "7d", 20}
+      assert {:ok, ^rows} = Summary.visited(server, "28d", 200)
+      refute_received {:visited_args, _, _}
     end
 
     test "visited returns last cache with stale true after HTTP error", %{server: server} do
@@ -155,7 +169,7 @@ defmodule CleatDeploy.Analytics.SummaryTest do
   end
 
   defp age_visited_cache(%{id: id}) do
-    key = {id, :visited}
+    key = {id, :visited, "24h", 20}
 
     case :ets.lookup(Summary, key) do
       [{^key, {:stale, value}, _inserted_at}] ->

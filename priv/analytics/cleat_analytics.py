@@ -578,7 +578,8 @@ class Store:
             with self._lock:
                 rows = self.conn.execute(
                     """
-                    SELECT host, SUM(pageviews) AS pageviews
+                    SELECT host, SUM(pageviews) AS pageviews,
+                           SUM(unique_visitors) AS uniques
                     FROM daily_totals
                     WHERE day >= ?
                     GROUP BY host
@@ -592,7 +593,8 @@ class Store:
             with self._lock:
                 rows = self.conn.execute(
                     """
-                    SELECT host, COUNT(*) AS pageviews
+                    SELECT host, COUNT(*) AS pageviews,
+                           COUNT(DISTINCT visitor_hash) AS uniques
                     FROM hits
                     WHERE name = 'pageview' AND ts >= ?
                     GROUP BY host
@@ -602,7 +604,7 @@ class Store:
                     (since, limit),
                 ).fetchall()
         out = []
-        for host, pageviews in rows:
+        for host, pageviews, uniques in rows:
             resolved = resolve_host(host, hosts) or host
             info = hosts.get(resolved) or hosts.get(host) or {}
             slug = info.get("slug") if isinstance(info, dict) else ""
@@ -611,6 +613,7 @@ class Store:
                     "host": host,
                     "slug": slug or "",
                     "pageviews": int(pageviews or 0),
+                    "uniques": int(uniques or 0),
                 }
             )
         return out
@@ -1313,6 +1316,19 @@ def _query_range(query):
     return key
 
 
+def _query_limit(query, default=20, maximum=200):
+    values = parse_qs(query).get("limit") or []
+    if not values:
+        return default
+    try:
+        limit = int(values[0])
+    except (TypeError, ValueError):
+        return default
+    if limit < 1:
+        return default
+    return min(limit, maximum)
+
+
 def load_hosts(path, previous=None):
     try:
         with open(path, encoding="utf-8") as fh:
@@ -1497,6 +1513,7 @@ class AnalyticsHandler(BaseHTTPRequestHandler):
                     now_ts=int(time.time()),
                     range_key=_query_range(parsed.query),
                     hosts=hosts,
+                    limit=_query_limit(parsed.query),
                 )
                 self._send_json(payload)
             except Exception:

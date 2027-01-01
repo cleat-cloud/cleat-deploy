@@ -2,9 +2,10 @@ defmodule CleatDeploy.Analytics.Summary do
   @moduledoc """
   Reads sidecar pageview summaries over loopback or SSH. Never writes pageviews.
 
-  `visited/1` caches `{server_id, :visited}` for 60s. HTTP errors return
-  `{:ok, rows, stale: true}` when a cache entry exists, otherwise `{:ok, []}`.
-  Stale error entries are served for 15s without refetching. `app/3` is not cached.
+  `visited/3` caches `{server_id, :visited, range, limit}` for 60s. HTTP errors
+  return `{:ok, rows, stale: true}` when a cache entry exists, otherwise
+  `{:ok, []}`. Stale error entries are served for 15s without refetching.
+  `app/3` is not cached.
   """
 
   alias CleatDeploy.Analytics.SummaryStub
@@ -18,15 +19,18 @@ defmodule CleatDeploy.Analytics.Summary do
     :ok
   end
 
-  def visited(nil), do: {:ok, []}
+  def visited(server, range \\ "24h", limit \\ 20)
 
-  def visited(server) do
+  def visited(nil, _range, _limit), do: {:ok, []}
+
+  def visited(server, range, limit) do
     client = client()
+    key = {server_id(server), :visited, range, limit}
 
     if client == SummaryStub do
-      client.visited(server)
+      client.visited(server, range, limit)
     else
-      cached({server_id(server), :visited}, fn -> client.visited(server) end)
+      cached(key, fn -> client.visited(server, range, limit) end)
     end
   end
 

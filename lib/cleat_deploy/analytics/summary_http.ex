@@ -5,8 +5,8 @@ defmodule CleatDeploy.Analytics.SummaryHttp do
   alias CleatDeploy.Deploy.Ssh
   alias CleatDeploy.Servers.HostStats
 
-  def visited(server) do
-    case get(server, "/v1/visited", range: "24h") do
+  def visited(server, range \\ "24h", limit \\ 20) do
+    case get(server, "/v1/visited", range: range, limit: limit) do
       {:ok, body} -> decode_visited(body)
       {:error, reason} -> {:error, reason}
     end
@@ -117,11 +117,12 @@ defmodule CleatDeploy.Analytics.SummaryHttp do
     %{
       host: string_field(row, :host),
       slug: string_field(row, :slug),
-      pageviews: int_field(row, :pageviews)
+      pageviews: int_field(row, :pageviews),
+      uniques: int_field(row, :uniques)
     }
   end
 
-  defp visited_row(_row), do: %{host: "", slug: "", pageviews: 0}
+  defp visited_row(_row), do: %{host: "", slug: "", pageviews: 0, uniques: 0}
 
   defp decode_app(body) when is_binary(body) do
     case Jason.decode(body) do
