@@ -56,10 +56,10 @@ defmodule CleatDeployWeb.AnalyticsLiveTest do
     assert has_element?(view, "#analytics-overview-uniques", "12")
     assert has_element?(view, "#analytics-overview-measuring", "1 / 2")
 
-    assert has_element?(view, "#analytics-app-nfe-facil", "Measuring")
     assert has_element?(view, "#analytics-app-nfe-facil", "Elixir")
-    assert has_element?(view, "#analytics-app-memo", "Off")
-    assert has_element?(view, "#analytics-app-memo", "Static")
+    assert has_element?(view, "#analytics-apps-summary", "1 of 2 apps · 24h")
+    refute has_element?(view, "#analytics-app-memo")
+    refute has_element?(view, "#analytics-apps th", "Status")
     assert has_element?(view, "#analytics-apps th", "Language")
     assert has_element?(view, "#analytics-filter-form")
     assert has_element?(view, "#analytics-filter-all")
@@ -195,8 +195,10 @@ defmodule CleatDeployWeb.AnalyticsLiveTest do
 
     assert_patch(view, ~p"/analytics?range=28d")
     assert has_element?(view, "#analytics-app-nfe-facil")
-    assert has_element?(view, "#analytics-app-memo")
+    refute has_element?(view, "#analytics-app-memo")
     assert has_element?(view, "#analytics-overview-pageviews", "140")
+    assert has_element?(view, "#analytics-overview-measuring", "2 / 3")
+    assert has_element?(view, "#analytics-apps-summary", "2 of 3 apps · 28d")
   end
 
   test "sorts apps by column and toggles direction", %{conn: conn, scope: scope} do

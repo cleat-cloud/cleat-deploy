@@ -31,7 +31,6 @@ defmodule CleatDeployWeb.AnalyticsLive.Table do
   def parse_sort("language"), do: :language
   def parse_sort("pageviews"), do: :pageviews
   def parse_sort("uniques"), do: :uniques
-  def parse_sort("status"), do: :status
   def parse_sort(_field), do: :pageviews
 
   def default_dir(field) when field in @numeric_sort_fields, do: :desc
@@ -47,6 +46,8 @@ defmodule CleatDeployWeb.AnalyticsLive.Table do
     |> Enum.filter(&matches_runtime?(&1, runtime))
     |> Enum.filter(&matches_query?(&1, needle))
   end
+
+  def only_measuring(rows), do: Enum.filter(rows, & &1.measuring?)
 
   def sort(rows, field, dir) do
     sorted = Enum.sort_by(rows, &sort_value(&1, field))
@@ -77,5 +78,4 @@ defmodule CleatDeployWeb.AnalyticsLive.Table do
   defp sort_value(row, :language), do: String.downcase(App.main_language(row.app))
   defp sort_value(row, :pageviews), do: row.pageviews
   defp sort_value(row, :uniques), do: row.uniques
-  defp sort_value(row, :status), do: if(row.measuring?, do: 0, else: 1)
 end

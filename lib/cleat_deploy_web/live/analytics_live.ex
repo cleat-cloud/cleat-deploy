@@ -90,11 +90,12 @@ defmodule CleatDeployWeb.AnalyticsLive do
 
   defp assign_visible(socket) do
     assigns = socket.assigns
-    rows = Table.filter(assigns.overview.rows, assigns.query, assigns.runtime)
+    matching = Table.filter(assigns.overview.rows, assigns.query, assigns.runtime)
+    rows = matching |> Table.only_measuring() |> Table.sort(assigns.sort, assigns.sort_dir)
 
     socket
-    |> assign(:visible_rows, Table.sort(rows, assigns.sort, assigns.sort_dir))
-    |> assign(:visible_totals, Table.totals(rows))
+    |> assign(:visible_rows, rows)
+    |> assign(:visible_totals, Table.totals(matching))
   end
 
   defp analytics_path(range, query, runtime, overrides \\ %{}) do
@@ -273,12 +274,11 @@ defmodule CleatDeployWeb.AnalyticsLive do
                     sort={@sort}
                     dir={@sort_dir}
                   />
-                  <.sort_header field={:status} label="Status" sort={@sort} dir={@sort_dir} />
                 </tr>
               </thead>
               <tbody>
                 <tr :if={@visible_rows == []} id="analytics-filter-empty">
-                  <td colspan="6" class="py-10 text-center text-[13px] text-hd-muted">
+                  <td colspan="5" class="py-10 text-center text-[13px] text-hd-muted">
                     No apps match this filter
                   </td>
                 </tr>
@@ -294,26 +294,8 @@ defmodule CleatDeployWeb.AnalyticsLive do
                   </td>
                   <td class="font-mono text-xs text-hd-muted">{row.app.host}</td>
                   <td class="font-mono text-xs text-hd-muted">{App.main_language(row.app)}</td>
-                  <td class="font-mono tabular-nums text-hd-text">
-                    {if row.measuring?, do: row.pageviews, else: "—"}
-                  </td>
-                  <td class="font-mono tabular-nums text-hd-muted">
-                    {if row.measuring?, do: row.uniques, else: "—"}
-                  </td>
-                  <td>
-                    <span class={[
-                      "inline-flex items-center gap-1.5 text-xs",
-                      row.measuring? && "text-hd-text",
-                      !row.measuring? && "text-hd-muted"
-                    ]}>
-                      <span class={[
-                        "size-1.5 rounded-full",
-                        row.measuring? && "bg-hd-orange",
-                        !row.measuring? && "bg-hd-muted/50"
-                      ]} />
-                      {if row.measuring?, do: "Measuring", else: "Off"}
-                    </span>
-                  </td>
+                  <td class="font-mono tabular-nums text-hd-text">{row.pageviews}</td>
+                  <td class="font-mono tabular-nums text-hd-muted">{row.uniques}</td>
                 </tr>
               </tbody>
             </table>
