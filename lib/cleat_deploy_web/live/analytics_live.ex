@@ -3,6 +3,10 @@ defmodule CleatDeployWeb.AnalyticsLive do
 
   alias CleatDeploy.Analytics
   alias CleatDeploy.Analytics.Overview
+  alias CleatDeploy.Apps.App
+  alias CleatDeployWeb.AnalyticsLive.Table
+
+  @default_totals %{pageviews: 0, uniques: 0, measuring: 0, apps: 0}
 
   @impl true
   def mount(_params, _session, socket) do
@@ -11,19 +15,103 @@ defmodule CleatDeployWeb.AnalyticsLive do
      |> assign(:page_title, "Analytics")
      |> assign(:active_tab, :analytics)
      |> assign(:range, "24h")
-     |> assign(:overview, nil)}
+     |> assign(:overview, nil)
+     |> assign(:overview_range, nil)
+     |> assign(:query, "")
+     |> assign(:runtime, "all")
+     |> assign(:sort, :pageviews)
+     |> assign(:sort_dir, :desc)
+     |> assign(:visible_rows, [])
+     |> assign(:visible_totals, @default_totals)}
   end
 
   @impl true
   def handle_params(params, _uri, socket) do
     range = Analytics.normalize_range(params["range"])
-    overview = Overview.load(socket.assigns.current_scope, range)
+
+    socket =
+      socket
+      |> maybe_load_overview(range)
+      |> assign(:range, range)
+      |> assign(:query, Table.parse_query(params["query"]))
+      |> assign(:runtime, Table.parse_runtime(params["runtime"]))
+      |> assign_visible()
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("filter_query", %{"query" => query}, socket) do
+    query = Table.parse_query(query)
+
+    {:noreply,
+     push_patch(socket,
+       to: analytics_path(socket.assigns.range, query, socket.assigns.runtime)
+     )}
+  end
+
+  def handle_event("filter_language", %{"runtime" => runtime}, socket) do
+    runtime = Table.parse_runtime(runtime)
+
+    {:noreply,
+     push_patch(socket,
+       to: analytics_path(socket.assigns.range, socket.assigns.query, runtime)
+     )}
+  end
+
+  def handle_event("sort", %{"by" => by}, socket) do
+    field = Table.parse_sort(by)
+
+    {sort, dir} =
+      if socket.assigns.sort == field do
+        {field, Table.toggle_dir(socket.assigns.sort_dir)}
+      else
+        {field, Table.default_dir(field)}
+      end
 
     {:noreply,
      socket
-     |> assign(:range, range)
-     |> assign(:overview, overview)}
+     |> assign(:sort, sort)
+     |> assign(:sort_dir, dir)
+     |> assign_visible()}
   end
+
+  defp maybe_load_overview(socket, range) do
+    if socket.assigns.overview_range == range and socket.assigns.overview do
+      socket
+    else
+      overview = Overview.load(socket.assigns.current_scope, range)
+
+      socket
+      |> assign(:overview, overview)
+      |> assign(:overview_range, range)
+    end
+  end
+
+  defp assign_visible(socket) do
+    assigns = socket.assigns
+    matching = Table.filter(assigns.overview.rows, assigns.query, assigns.runtime)
+    rows = matching |> Table.only_measuring() |> Table.sort(assigns.sort, assigns.sort_dir)
+
+    socket
+    |> assign(:visible_rows, rows)
+    |> assign(:visible_totals, Table.totals(matching))
+  end
+
+  defp analytics_path(range, query, runtime, overrides \\ %{}) do
+    attrs = Map.merge(%{range: range, query: query, runtime: runtime}, overrides)
+
+    params =
+      %{}
+      |> put_param(:range, attrs.range, "24h")
+      |> put_param(:query, attrs.query, "")
+      |> put_param(:runtime, attrs.runtime, "all")
+
+    if map_size(params) == 0, do: ~p"/analytics", else: ~p"/analytics?#{params}"
+  end
+
+  defp put_param(params, _key, value, default) when value in [default, "", nil], do: params
+  defp put_param(params, key, value, _default), do: Map.put(params, key, value)
 
   @impl true
   def render(assigns) do
@@ -47,7 +135,7 @@ defmodule CleatDeployWeb.AnalyticsLive do
             <.link
               :for={range <- Analytics.ranges()}
               id={"analytics-overview-range-#{range}"}
-              patch={~p"/analytics?#{[range: range]}"}
+              patch={analytics_path(@range, @query, @runtime, %{range: range})}
               class={[
                 "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
                 @range == range && "border-hd-text/25 bg-hd-raised text-hd-text",
@@ -76,7 +164,7 @@ defmodule CleatDeployWeb.AnalyticsLive do
               id="analytics-overview-pageviews"
               class="mt-1 font-mono text-2xl tabular-nums text-hd-text"
             >
-              {@overview.totals.pageviews}
+              {@visible_totals.pageviews}
             </p>
             <p class="text-xs text-hd-muted">last {@overview.range}</p>
           </div>
@@ -88,7 +176,7 @@ defmodule CleatDeployWeb.AnalyticsLive do
               id="analytics-overview-uniques"
               class="mt-1 font-mono text-2xl tabular-nums text-hd-text"
             >
-              {@overview.totals.uniques}
+              {@visible_totals.uniques}
             </p>
             <p class="text-xs text-hd-muted">hash per UTC day · summed by app</p>
           </div>
@@ -100,7 +188,7 @@ defmodule CleatDeployWeb.AnalyticsLive do
               id="analytics-overview-measuring"
               class="mt-1 font-mono text-2xl tabular-nums text-hd-text"
             >
-              {@overview.totals.measuring} / {@overview.totals.apps}
+              {@visible_totals.measuring} / {@visible_totals.apps}
             </p>
             <p class="text-xs text-hd-muted">apps with inject on</p>
           </div>
@@ -109,10 +197,52 @@ defmodule CleatDeployWeb.AnalyticsLive do
         <section class="paas-card overflow-hidden">
           <div class="border-b border-hd-border px-5 py-3.5">
             <h3 class="text-sm font-medium text-hd-text">Apps</h3>
-            <p class="text-xs text-hd-muted">
-              Sorted by pageviews · {@overview.range}
+            <p id="analytics-apps-summary" class="text-xs text-hd-muted">
+              {length(@visible_rows)} of {@overview.totals.apps} apps · {@overview.range}
             </p>
           </div>
+
+          <div
+            :if={@overview.rows != []}
+            class="space-y-2.5 border-b border-hd-border bg-hd-aside/40 px-4 py-3"
+          >
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <.form
+                for={to_form(%{"query" => @query})}
+                id="analytics-filter-form"
+                phx-change="filter_query"
+                class="min-w-0 flex-1"
+              >
+                <label class="relative block max-w-md">
+                  <span class="sr-only">Search apps</span>
+                  <.icon
+                    name="hero-magnifying-glass"
+                    class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-hd-muted"
+                  />
+                  <input
+                    type="search"
+                    name="query"
+                    id="analytics-query"
+                    value={@query}
+                    phx-debounce="150"
+                    placeholder="Search apps"
+                    class="paas-input w-full pl-9"
+                  />
+                </label>
+              </.form>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <.language_chip
+                  :for={{runtime, label} <- Table.runtimes()}
+                  id={"analytics-filter-#{runtime}"}
+                  runtime={runtime}
+                  current={@runtime}
+                >
+                  {label}
+                </.language_chip>
+              </div>
+            </div>
+          </div>
+
           <div
             :if={@overview.rows == []}
             id="analytics-overview-empty"
@@ -124,15 +254,35 @@ defmodule CleatDeployWeb.AnalyticsLive do
             <table id="analytics-apps" class="paas-table w-full text-left">
               <thead>
                 <tr>
-                  <th>App</th>
-                  <th>Host</th>
-                  <th>Pageviews</th>
-                  <th>Uniques</th>
-                  <th>Status</th>
+                  <.sort_header field={:name} label="App" sort={@sort} dir={@sort_dir} />
+                  <.sort_header field={:host} label="Host" sort={@sort} dir={@sort_dir} />
+                  <.sort_header
+                    field={:language}
+                    label="Language"
+                    sort={@sort}
+                    dir={@sort_dir}
+                  />
+                  <.sort_header
+                    field={:pageviews}
+                    label="Pageviews"
+                    sort={@sort}
+                    dir={@sort_dir}
+                  />
+                  <.sort_header
+                    field={:uniques}
+                    label="Uniques"
+                    sort={@sort}
+                    dir={@sort_dir}
+                  />
                 </tr>
               </thead>
               <tbody>
-                <tr :for={row <- @overview.rows} id={"analytics-app-#{row.app.slug}"}>
+                <tr :if={@visible_rows == []} id="analytics-filter-empty">
+                  <td colspan="5" class="py-10 text-center text-[13px] text-hd-muted">
+                    No apps match this filter
+                  </td>
+                </tr>
+                <tr :for={row <- @visible_rows} id={"analytics-app-#{row.app.slug}"}>
                   <td>
                     <.link
                       id={"analytics-app-link-#{row.app.slug}"}
@@ -143,26 +293,9 @@ defmodule CleatDeployWeb.AnalyticsLive do
                     </.link>
                   </td>
                   <td class="font-mono text-xs text-hd-muted">{row.app.host}</td>
-                  <td class="font-mono tabular-nums text-hd-text">
-                    {if row.measuring?, do: row.pageviews, else: "—"}
-                  </td>
-                  <td class="font-mono tabular-nums text-hd-muted">
-                    {if row.measuring?, do: row.uniques, else: "—"}
-                  </td>
-                  <td>
-                    <span class={[
-                      "inline-flex items-center gap-1.5 text-xs",
-                      row.measuring? && "text-hd-text",
-                      !row.measuring? && "text-hd-muted"
-                    ]}>
-                      <span class={[
-                        "size-1.5 rounded-full",
-                        row.measuring? && "bg-hd-orange",
-                        !row.measuring? && "bg-hd-muted/50"
-                      ]} />
-                      {if row.measuring?, do: "Measuring", else: "Off"}
-                    </span>
-                  </td>
+                  <td class="font-mono text-xs text-hd-muted">{App.main_language(row.app)}</td>
+                  <td class="font-mono tabular-nums text-hd-text">{row.pageviews}</td>
+                  <td class="font-mono tabular-nums text-hd-muted">{row.uniques}</td>
                 </tr>
               </tbody>
             </table>
@@ -170,6 +303,65 @@ defmodule CleatDeployWeb.AnalyticsLive do
         </section>
       </div>
     </Layouts.app>
+    """
+  end
+
+  attr :field, :atom, required: true
+  attr :label, :string, required: true
+  attr :sort, :atom, required: true
+  attr :dir, :atom, required: true
+
+  defp sort_header(assigns) do
+    active? = assigns.sort == assigns.field
+    assigns = assign(assigns, :active?, active?)
+
+    ~H"""
+    <th>
+      <button
+        id={"sort-analytics-#{@field}"}
+        type="button"
+        phx-click="sort"
+        phx-value-by={@field}
+        class={[
+          "inline-flex items-center gap-1 transition-colors",
+          @active? && "text-hd-text",
+          not @active? && "text-hd-muted hover:text-hd-text"
+        ]}
+      >
+        {@label}
+        <.icon
+          :if={@active?}
+          name={if @dir == :asc, do: "hero-chevron-up", else: "hero-chevron-down"}
+          class="size-3"
+        />
+      </button>
+    </th>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :runtime, :string, required: true
+  attr :current, :string, required: true
+  slot :inner_block, required: true
+
+  defp language_chip(assigns) do
+    assigns = assign(assigns, :active?, assigns.runtime == assigns.current)
+
+    ~H"""
+    <button
+      id={@id}
+      type="button"
+      phx-click="filter_language"
+      phx-value-runtime={@runtime}
+      aria-pressed={@active?}
+      class={[
+        "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+        @active? && "border-hd-text/25 bg-hd-raised text-hd-text",
+        not @active? && "border-hd-border bg-hd-card text-hd-muted hover:text-hd-text"
+      ]}
+    >
+      {render_slot(@inner_block)}
+    </button>
     """
   end
 end
